@@ -131,14 +131,22 @@ enum PDFPageRenderer {
         cg.saveGState()
         cg.translateBy(x: 0, y: rect.height)
         cg.scaleBy(x: 1, y: -1)
-        let transform = pdfPage.getDrawingTransform(
-            .cropBox,
-            rect: CGRect(origin: .zero, size: rect.size),
-            rotate: 0,
-            preserveAspectRatio: true
-        )
-        cg.concatenate(transform)
-        pdfPage.draw(with: .cropBox, to: cg)
+        if let cgPage = pdfPage.pageRef {
+            let transform = cgPage.getDrawingTransform(
+                .cropBox,
+                rect: CGRect(origin: .zero, size: rect.size),
+                rotate: 0,
+                preserveAspectRatio: true
+            )
+            cg.concatenate(transform)
+            cg.drawPDFPage(cgPage)
+        } else {
+            let pageBounds = pdfPage.bounds(for: .cropBox)
+            let scale = min(rect.width / max(1, pageBounds.width), rect.height / max(1, pageBounds.height))
+            cg.scaleBy(x: scale, y: scale)
+            cg.translateBy(x: -pageBounds.origin.x, y: -pageBounds.origin.y)
+            pdfPage.draw(with: .cropBox, to: cg)
+        }
         cg.restoreGState()
     }
 }
