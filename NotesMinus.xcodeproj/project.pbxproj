@@ -1,0 +1,299 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {};
+	objectVersion = 56;
+	objects = {
+
+/* Begin PBXBuildFile section */
+		B0CC50EE5707E36BD6FA3BF1 /* NotesMinusApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = C17838738804D44C2864FDCA /* NotesMinusApp.swift */; };
+		979F0813A3491D2F075BCEA1 /* NoteModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3103B0E48A2C6918BC4DACDD /* NoteModels.swift */; };
+		36D5AF8087B9D2EB871EFC6B /* LibraryStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = F6FF9AE2934AAAECC81BB459 /* LibraryStore.swift */; };
+		5CC95F9B001D51627A7E0ECF /* Renderers.swift in Sources */ = {isa = PBXBuildFile; fileRef = BA9D399E377A4BE9C2DE52E2 /* Renderers.swift */; };
+		3F76D14AC04DE534B43419FB /* PDFExporter.swift in Sources */ = {isa = PBXBuildFile; fileRef = 11F694B264DAD08BC1D66661 /* PDFExporter.swift */; };
+		BA42A5D85DEF7E14189F4214 /* LibraryView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4E084E961A85C8B8F817D1D1 /* LibraryView.swift */; };
+		DBA57F6DB6805DE76CBC2044 /* NoteCardView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2752D61F1E80F397A860DFBF /* NoteCardView.swift */; };
+		6CFCC2811C3FF4EE10F70EFA /* NewNoteSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8C1F454A2C122F8140E8FC32 /* NewNoteSheet.swift */; };
+		F6C048363A7234E7A74C6D8F /* NoteEditorView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 38BB10FB6B9180CB82BFC90D /* NoteEditorView.swift */; };
+		6C9775891302F6046E7F304A /* NotebookCanvasViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = F73D7AAAC4892846C5FB4CB3 /* NotebookCanvasViewController.swift */; };
+		377BF015359127D068E0CA32 /* PageContainerView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9E66D1B7FC8FD404691BB1AE /* PageContainerView.swift */; };
+		8F3C504E11CFE4D00B7A1384 /* PageThumbnailsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = DD68025234034849522745CA /* PageThumbnailsView.swift */; };
+		9A88A6BDDEA1FF4E776873BD /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = D16C382096965361ED874B9C /* Assets.xcassets */; };
+/* End PBXBuildFile section */
+
+/* Begin PBXFileReference section */
+		C17838738804D44C2864FDCA /* NotesMinusApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "NotesMinusApp.swift"; path = "NotesMinus/NotesMinusApp.swift"; sourceTree = SOURCE_ROOT; };
+		3103B0E48A2C6918BC4DACDD /* NoteModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "NoteModels.swift"; path = "NotesMinus/Models/NoteModels.swift"; sourceTree = SOURCE_ROOT; };
+		F6FF9AE2934AAAECC81BB459 /* LibraryStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "LibraryStore.swift"; path = "NotesMinus/Services/LibraryStore.swift"; sourceTree = SOURCE_ROOT; };
+		BA9D399E377A4BE9C2DE52E2 /* Renderers.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "Renderers.swift"; path = "NotesMinus/Services/Renderers.swift"; sourceTree = SOURCE_ROOT; };
+		11F694B264DAD08BC1D66661 /* PDFExporter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "PDFExporter.swift"; path = "NotesMinus/Services/PDFExporter.swift"; sourceTree = SOURCE_ROOT; };
+		4E084E961A85C8B8F817D1D1 /* LibraryView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "LibraryView.swift"; path = "NotesMinus/Views/Library/LibraryView.swift"; sourceTree = SOURCE_ROOT; };
+		2752D61F1E80F397A860DFBF /* NoteCardView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "NoteCardView.swift"; path = "NotesMinus/Views/Library/NoteCardView.swift"; sourceTree = SOURCE_ROOT; };
+		8C1F454A2C122F8140E8FC32 /* NewNoteSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "NewNoteSheet.swift"; path = "NotesMinus/Views/Library/NewNoteSheet.swift"; sourceTree = SOURCE_ROOT; };
+		38BB10FB6B9180CB82BFC90D /* NoteEditorView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "NoteEditorView.swift"; path = "NotesMinus/Views/Editor/NoteEditorView.swift"; sourceTree = SOURCE_ROOT; };
+		F73D7AAAC4892846C5FB4CB3 /* NotebookCanvasViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "NotebookCanvasViewController.swift"; path = "NotesMinus/Views/Editor/NotebookCanvasViewController.swift"; sourceTree = SOURCE_ROOT; };
+		9E66D1B7FC8FD404691BB1AE /* PageContainerView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "PageContainerView.swift"; path = "NotesMinus/Views/Editor/PageContainerView.swift"; sourceTree = SOURCE_ROOT; };
+		DD68025234034849522745CA /* PageThumbnailsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "PageThumbnailsView.swift"; path = "NotesMinus/Views/Editor/PageThumbnailsView.swift"; sourceTree = SOURCE_ROOT; };
+		D16C382096965361ED874B9C /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; name = "Assets.xcassets"; path = "NotesMinus/Assets.xcassets"; sourceTree = SOURCE_ROOT; };
+		849AC3C571DEA41C96275BEB /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; name = "Info.plist"; path = "NotesMinus/Info.plist"; sourceTree = SOURCE_ROOT; };
+		7E32E4A30C672923E10FE7D6 /* NotesMinus.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = "NotesMinus.app"; sourceTree = BUILT_PRODUCTS_DIR; };
+/* End PBXFileReference section */
+
+/* Begin PBXFrameworksBuildPhase section */
+		CA8003021206097066E984FF /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = ();
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXFrameworksBuildPhase section */
+
+/* Begin PBXGroup section */
+		DF891E785808226D241F246E /* root */ = {
+			isa = PBXGroup;
+			children = (
+				54C61A810E2518DAF16725B2 /* NotesMinus */,
+				5151B46607EBC8890D8DFCC2 /* Products */,
+			);
+			sourceTree = "<group>";
+		};
+		5151B46607EBC8890D8DFCC2 /* Products */ = {
+			isa = PBXGroup;
+			children = (
+				7E32E4A30C672923E10FE7D6 /* NotesMinus.app */,
+			);
+			name = "Products";
+			sourceTree = "<group>";
+		};
+		54C61A810E2518DAF16725B2 /* NotesMinus */ = {
+			isa = PBXGroup;
+			children = (
+				C17838738804D44C2864FDCA /* NotesMinusApp.swift */,
+				BF657CFE8769AAE6C0570C29 /* Models */,
+				6EE67047A4B2648DDBB08231 /* Services */,
+				58492F208780FA5EF3807E8F /* Views */,
+				D16C382096965361ED874B9C /* Assets.xcassets */,
+				849AC3C571DEA41C96275BEB /* Info.plist */,
+			);
+			name = "NotesMinus";
+			sourceTree = "<group>";
+		};
+		BF657CFE8769AAE6C0570C29 /* Models */ = {
+			isa = PBXGroup;
+			children = (
+				3103B0E48A2C6918BC4DACDD /* NoteModels.swift */,
+			);
+			name = "Models";
+			sourceTree = "<group>";
+		};
+		6EE67047A4B2648DDBB08231 /* Services */ = {
+			isa = PBXGroup;
+			children = (
+				F6FF9AE2934AAAECC81BB459 /* LibraryStore.swift */,
+				BA9D399E377A4BE9C2DE52E2 /* Renderers.swift */,
+				11F694B264DAD08BC1D66661 /* PDFExporter.swift */,
+			);
+			name = "Services";
+			sourceTree = "<group>";
+		};
+		58492F208780FA5EF3807E8F /* Views */ = {
+			isa = PBXGroup;
+			children = (
+				F8DCF93C092E8D09DC3F42D6 /* Library */,
+				C7EA4084021D20ABC07C46E5 /* Editor */,
+			);
+			name = "Views";
+			sourceTree = "<group>";
+		};
+		F8DCF93C092E8D09DC3F42D6 /* Library */ = {
+			isa = PBXGroup;
+			children = (
+				4E084E961A85C8B8F817D1D1 /* LibraryView.swift */,
+				2752D61F1E80F397A860DFBF /* NoteCardView.swift */,
+				8C1F454A2C122F8140E8FC32 /* NewNoteSheet.swift */,
+			);
+			name = "Library";
+			sourceTree = "<group>";
+		};
+		C7EA4084021D20ABC07C46E5 /* Editor */ = {
+			isa = PBXGroup;
+			children = (
+				38BB10FB6B9180CB82BFC90D /* NoteEditorView.swift */,
+				F73D7AAAC4892846C5FB4CB3 /* NotebookCanvasViewController.swift */,
+				9E66D1B7FC8FD404691BB1AE /* PageContainerView.swift */,
+				DD68025234034849522745CA /* PageThumbnailsView.swift */,
+			);
+			name = "Editor";
+			sourceTree = "<group>";
+		};
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		D4BA13D361F2A58C0E6CE203 /* NotesMinus */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = D28A2B497FA98060CD1B56AC /* Build configuration list for PBXNativeTarget "NotesMinus" */;
+			buildPhases = (
+				28BE49E1E42D704C38EEA420 /* Sources */,
+				CA8003021206097066E984FF /* Frameworks */,
+				E26E44B743A848DED8844ED9 /* Resources */,
+			);
+			buildRules = ();
+			dependencies = ();
+			name = NotesMinus;
+			productName = NotesMinus;
+			productReference = 7E32E4A30C672923E10FE7D6 /* NotesMinus.app */;
+			productType = "com.apple.product-type.application";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		7EC8CB22F2CFD82E61CA79F7 /* Project object */ = {
+			isa = PBXProject;
+			attributes = {
+				BuildIndependentTargetsInParallel = 1;
+				LastSwiftUpdateCheck = 1500;
+				LastUpgradeCheck = 1500;
+			};
+			buildConfigurationList = 3D29D9F3A882C4202964FB56 /* Build configuration list for PBXProject "NotesMinus" */;
+			compatibilityVersion = "Xcode 14.0";
+			developmentRegion = en;
+			hasScannedForEncodings = 0;
+			knownRegions = (en, Base);
+			mainGroup = DF891E785808226D241F246E;
+			productRefGroup = 5151B46607EBC8890D8DFCC2 /* Products */;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				D4BA13D361F2A58C0E6CE203 /* NotesMinus */,
+			);
+		};
+/* End PBXProject section */
+
+/* Begin PBXResourcesBuildPhase section */
+		E26E44B743A848DED8844ED9 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				9A88A6BDDEA1FF4E776873BD /* Assets.xcassets in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXResourcesBuildPhase section */
+
+/* Begin PBXSourcesBuildPhase section */
+		28BE49E1E42D704C38EEA420 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				B0CC50EE5707E36BD6FA3BF1 /* NotesMinusApp.swift in Sources */,
+				979F0813A3491D2F075BCEA1 /* NoteModels.swift in Sources */,
+				36D5AF8087B9D2EB871EFC6B /* LibraryStore.swift in Sources */,
+				5CC95F9B001D51627A7E0ECF /* Renderers.swift in Sources */,
+				3F76D14AC04DE534B43419FB /* PDFExporter.swift in Sources */,
+				BA42A5D85DEF7E14189F4214 /* LibraryView.swift in Sources */,
+				DBA57F6DB6805DE76CBC2044 /* NoteCardView.swift in Sources */,
+				6CFCC2811C3FF4EE10F70EFA /* NewNoteSheet.swift in Sources */,
+				F6C048363A7234E7A74C6D8F /* NoteEditorView.swift in Sources */,
+				6C9775891302F6046E7F304A /* NotebookCanvasViewController.swift in Sources */,
+				377BF015359127D068E0CA32 /* PageContainerView.swift in Sources */,
+				8F3C504E11CFE4D00B7A1384 /* PageThumbnailsView.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXSourcesBuildPhase section */
+
+/* Begin XCBuildConfiguration section */
+		855D4B0C75ECD556474FD8F5 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				ENABLE_USER_SCRIPT_SANDBOXING = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				SDKROOT = iphoneos;
+				SWIFT_VERSION = 5.0;
+				DEBUG_INFORMATION_FORMAT = dwarf;
+				ENABLE_TESTABILITY = YES;
+				GCC_OPTIMIZATION_LEVEL = 0;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "DEBUG $(inherited)";
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+			};
+			name = Debug;
+		};
+		4E74312DBBD620AE1CB5D771 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				ENABLE_USER_SCRIPT_SANDBOXING = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				SDKROOT = iphoneos;
+				SWIFT_VERSION = 5.0;
+				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+				ENABLE_NS_ASSERTIONS = NO;
+				SWIFT_COMPILATION_MODE = wholemodule;
+			};
+			name = Release;
+		};
+		112DB64EE5DD2663C7F9CA6C /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = NotesMinus/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.notesminus.app;
+				PRODUCT_NAME = NotesMinus;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
+		};
+		1DD7FB0A527F4C0E67C68D57 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = NotesMinus/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.notesminus.app;
+				PRODUCT_NAME = NotesMinus;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Release;
+		};
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		3D29D9F3A882C4202964FB56 /* Build configuration list for PBXProject "NotesMinus" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (855D4B0C75ECD556474FD8F5 /* Debug */, 4E74312DBBD620AE1CB5D771 /* Release */);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		D28A2B497FA98060CD1B56AC /* Build configuration list for PBXNativeTarget "NotesMinus" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (112DB64EE5DD2663C7F9CA6C /* Debug */, 1DD7FB0A527F4C0E67C68D57 /* Release */);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+/* End XCConfigurationList section */
+
+	};
+	rootObject = 7EC8CB22F2CFD82E61CA79F7 /* Project object */;
+}

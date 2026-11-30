@@ -1,0 +1,211 @@
+import SwiftUI
+import PDFKit
+import PencilKit
+
+struct PageThumbnailsView: View {
+    let note: NoteMetadata
+    @Binding var pages: [NotePage]
+    @Binding var activePageIndex: Int
+    let store: LibraryStore
+    let onSelectPage: (Int) -> Void
+
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            List {
+                ForEach(Array(pages.enumerated()), id: \.element.id) { index, page in
+                    HStack(spacing: 14) {
+                        PageThumbnailPreview(noteID: note.id, page: page, store: store)
+                            .frame(width: 64, height: 84)
+                            .cornerRadius(6)
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 6)
+                                    .stroke(index == activePageIndex ? Color.accentColor : Color.secondary.opacity(0.3), lineWidth: index == activePageIndex ? 2 : 1)
+                            )
+
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text("Page \(index + 1)")
+                                .font(.headline)
+                            Text(pageSubtitle(page))
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+
+                        Spacer()
+
+                        Menu {
+                            Button {
+                                insertBlankPage(after: index)
+                            } label: {
+                                Label("Insert Blank Page After", systemImage: "doc.badge.plus")
+                            }
+
+                            Button {
+                                duplicatePage(at: index)
+                            } label: {
+                                Label("Duplicate Page", systemImage: "plus.square.on.square")
+                            }
+
+                            if pages.count > 1 {
+                                Button(role: .destructive) {
+                                    deletePage(at: index)
+                                } label: {
+                                    Label("Delete Page", systemImage: "trash")
+                                }
+                            }
+                        } label: {
+                            Image(systemName: "ellipsis.circle")
+                                .font(.title3)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                    .contentShape(Rectangle())
+                    .onTapGesture {
+                        onSelectPage(index)
+                        dismiss()
+                    }
+                }
+                .onMove { source, destination in
+                    pages.move(fromOffsets: source, toOffset: destination)
+                    store.savePages(pages, for: note.id)
+                }
+                .onDelete { offsets in
+                    guard pages.count - offsets.count >= 1 else { return }
+                    pages.remove(atOffsets: offsets)
+                    activePageIndex = min(activePageIndex, max(0, pages.count - 1))
+                    store.savePages(pages, for: note.id)
+                }
+            }
+            .navigationTitle("Pages (\(pages.count))")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    EditButton()
+                }
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button {
+                        insertBlankPage(after: pages.count - 1)
+                    } label: {
+                        Label("Add Page", systemImage: "plus")
+                    }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Done") { dismiss() }
+                }
+            }
+        }
+    }
+
+    private func pageSubtitle(_ page: NotePage) -> String {
+        switch page.kind {
+        case .note(let template, let theme):
+            return "\(template.displayName) · \(theme.displayName)"
+        case .pdf(_, let pageIndex):
+            return "PDF Page \(pageIndex + 1)"
+        }
+    }
+
+    private func insertBlankPage(after index: Int) {
+        let reference = pages[max(0, min(index, pages.count - 1))]
+        let newPage = NotePage(
+            kind: .note(template: note.defaultTemplate, theme: note.defaultTheme),
+            width: reference.width,
+            height: reference.height
+        )
+        let insertionIndex = min(pages.count, index + 1)
+        pages.insert(newPage, at: insertionIndex)
+        store.savePages(pages, for: note.id)
+    }
+
+    private func duplicatePage(at index: Int) {
+        let source = pages[index]
+        let copy = NotePage(
+            kind: source.kind,
+            width: source.width,
+            height: source.height,
+            textBoxes: source.textBoxes.map {
+                TextBoxAnnotation(
+                    text: $0.text,
+                    x: $0.x,
+                    y: $0.y,
+                    width: $0.width,
+                    height: $0.height,
+                    fontSize: $0.fontSize,
+                    colorHex: $0.colorHex
+                )
+            },
+            images: source.images.map {
+                ImageAnnotation(
+                    filename: $0.filename,
+                    x: $0.x,
+                    y: $0.y,
+                    width: $0.width,
+                    height: $0.height
+                )
+            }
+        )
+        let drawing = store.loadDrawing(for: source, in: note.id)
+        store.saveDrawing(drawing, for: copy, in: note.id)
+        pages.insert(copy, at: index + 1)
+        store.savePages(pages, for: note.id)
+    }
+
+    private func deletePage(at index: Int) {
+        guard pages.count > 1 else { return }
+        pages.remove(at: index)
+        activePageIndex = min(activePageIndex, pages.count - 1)
+        store.savePages(pages, for: note.id)
+    }
+}
+
+private struct PageThumbnailPreview: View {
+    let noteID: UUID
+    let page: NotePage
+    let store: LibraryStore
+
+    @State private var image: UIImage?
+
+    var body: some View {
+        Group {
+            if let image {
+                Image(uiImage: image)
+                    .resizable()
+                    .scaledToFill()
+            } else {
+                Color(.systemBackground)
+            }
+        }
+        .task(id: page.id) {
+            image = renderPreview()
+        }
+    }
+
+    @MainActor
+    private func renderPreview() -> UIImage {
+        let thumbW: CGFloat = 128
+        let scale = thumbW / max(1, page.width)
+        let thumbSize = CGSize(width: thumbW, height: max(64, page.height * scale))
+        let renderer = UIGraphicsImageRenderer(size: thumbSize)
+        return renderer.image { ctx in
+            let cg = ctx.cgContext
+            cg.scaleBy(x: scale, y: scale)
+            let rect = CGRect(origin: .zero, size: page.size)
+            switch page.kind {
+            case .note(let template, let theme):
+                PaperTemplateRenderer.draw(template: template, theme: theme, in: rect, context: cg)
+            case .pdf(let pdfFilename, let pageIndex):
+                UIColor.white.setFill()
+                cg.fill(rect)
+                if let doc = store.pdfDocument(for: pdfFilename, in: noteID),
+                   let pdfPage = doc.page(at: pageIndex) {
+                    PDFPageRenderer.draw(pdfPage: pdfPage, in: rect, context: cg)
+                }
+            }
+            let drawing = store.loadDrawing(for: page, in: noteID)
+            if !drawing.bounds.isEmpty {
+                drawing.image(from: rect, scale: 1.0).draw(in: rect)
+            }
+        }
+    }
+}
