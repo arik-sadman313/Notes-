@@ -6,6 +6,7 @@ import PencilKit
 @MainActor
 final class LibraryStore: ObservableObject {
     @Published private(set) var index: LibraryIndex = LibraryIndex()
+    @Published private(set) var flashcardDecks: [FlashcardDeck] = []
     @Published var lastErrorMessage: String?
 
     private let fileManager = FileManager.default
@@ -30,6 +31,10 @@ final class LibraryStore: ObservableObject {
         rootDirectory.appendingPathComponent("library.json")
     }
 
+    private var flashcardsURL: URL {
+        rootDirectory.appendingPathComponent("flashcards.json")
+    }
+
     private var notebooksDirectory: URL {
         rootDirectory.appendingPathComponent("Notebooks", isDirectory: true)
     }
@@ -37,6 +42,7 @@ final class LibraryStore: ObservableObject {
     init() {
         ensureDirectories()
         loadIndex()
+        loadFlashcardDecks()
     }
 
     // MARK: - Directory & Persistence
@@ -54,12 +60,24 @@ final class LibraryStore: ObservableObject {
         notebookDirectory(for: noteID).appendingPathComponent("assets", isDirectory: true)
     }
 
+    func audioDirectory(for noteID: UUID) -> URL {
+        notebookDirectory(for: noteID).appendingPathComponent("audio", isDirectory: true)
+    }
+
     func thumbnailURL(for noteID: UUID) -> URL {
         notebookDirectory(for: noteID).appendingPathComponent("thumbnail.png")
     }
 
     private func pagesURL(for noteID: UUID) -> URL {
         notebookDirectory(for: noteID).appendingPathComponent("pages.json")
+    }
+
+    private func mindMapURL(for noteID: UUID) -> URL {
+        notebookDirectory(for: noteID).appendingPathComponent("mindmap.json")
+    }
+
+    private func recordingsURL(for noteID: UUID) -> URL {
+        notebookDirectory(for: noteID).appendingPathComponent("recordings.json")
     }
 
     private func loadIndex() {
@@ -85,19 +103,42 @@ final class LibraryStore: ObservableObject {
         }
     }
 
+    private func loadFlashcardDecks() {
+        guard fileManager.fileExists(atPath: flashcardsURL.path) else {
+            flashcardDecks = []
+            return
+        }
+        if let data = try? Data(contentsOf: flashcardsURL),
+           let decoded = try? decoder.decode([FlashcardDeck].self, from: data) {
+            flashcardDecks = decoded
+        }
+    }
+
+    private func saveFlashcardDecks() {
+        if let data = try? encoder.encode(flashcardDecks) {
+            try? data.write(to: flashcardsURL, options: .atomic)
+        }
+    }
+
     // MARK: - Queries
 
     func filteredNotes(filter: LibraryFilter, searchText: String, sort: SortOption) -> [NoteMetadata] {
         var result = index.notes.filter { note in
             switch filter {
+            case .trash:
+                return note.isTrashed
             case .all:
-                return true
+                return !note.isTrashed
             case .favorites:
-                return note.isFavorite
+                return !note.isTrashed && note.isFavorite
             case .pdfs:
-                return note.hasPDF
+                return !note.isTrashed && note.hasPDF
+            case .mindMaps:
+                return !note.isTrashed && note.documentKind == .mindMap
+            case .flashcards:
+                return false
             case .folder(let folderID):
-                return note.folderID == folderID
+                return !note.isTrashed && note.folderID == folderID
             }
         }
 
@@ -119,7 +160,11 @@ final class LibraryStore: ObservableObject {
     }
 
     func noteCount(for folderID: UUID) -> Int {
-        index.notes.filter { $0.folderID == folderID }.count
+        index.notes.filter { !$0.isTrashed && $0.folderID == folderID }.count
+    }
+
+    var trashCount: Int {
+        index.notes.filter(\.isTrashed).count
     }
 
     // MARK: - Folder Operations
@@ -148,7 +193,7 @@ final class LibraryStore: ObservableObject {
         saveIndex()
     }
 
-    // MARK: - Note Creation & PDF Import
+    // MARK: - Note, Mind Map & PDF Creation
 
     @discardableResult
     func createNote(
@@ -156,7 +201,8 @@ final class LibraryStore: ObservableObject {
         folderID: UUID? = nil,
         template: PaperTemplate = .lined,
         theme: PaperTheme = .white,
-        orientation: PageOrientation = .portrait
+        orientation: PageOrientation = .portrait,
+        coverStyle: CoverStyle? = nil
     ) -> NoteMetadata {
         let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
         let note = NoteMetadata(
@@ -165,7 +211,9 @@ final class LibraryStore: ObservableObject {
             hasPDF: false,
             pageCount: 1,
             defaultTemplate: template,
-            defaultTheme: theme
+            defaultTheme: theme,
+            documentKind: .notebook,
+            coverStyle: coverStyle
         )
         let dir = notebookDirectory(for: note.id)
         let assets = assetsDirectory(for: note.id)
@@ -180,6 +228,28 @@ final class LibraryStore: ObservableObject {
         )
         savePages([firstPage], for: note.id)
         generateThumbnail(for: note.id, firstPage: firstPage)
+
+        index.notes.insert(note, at: 0)
+        saveIndex()
+        return note
+    }
+
+    @discardableResult
+    func createMindMap(title: String, folderID: UUID? = nil) -> NoteMetadata {
+        let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        let finalTitle = trimmed.isEmpty ? "Untitled Mind Map" : trimmed
+        let note = NoteMetadata(
+            title: finalTitle,
+            folderID: folderID,
+            hasPDF: false,
+            pageCount: 1,
+            defaultTemplate: .blank,
+            defaultTheme: .white,
+            documentKind: .mindMap
+        )
+        let dir = notebookDirectory(for: note.id)
+        try? fileManager.createDirectory(at: dir, withIntermediateDirectories: true)
+        saveMindMap(MindMapNode.starter(title: finalTitle), for: note.id)
 
         index.notes.insert(note, at: 0)
         saveIndex()
@@ -238,7 +308,8 @@ final class LibraryStore: ObservableObject {
                 hasPDF: true,
                 pageCount: pages.count,
                 defaultTemplate: .lined,
-                defaultTheme: .white
+                defaultTheme: .white,
+                documentKind: .notebook
             )
 
             savePages(pages, for: noteID)
@@ -259,13 +330,12 @@ final class LibraryStore: ObservableObject {
         let isRotated = (pdfPage.rotation % 180) != 0
         let visualW = max(1, isRotated ? rawBounds.height : rawBounds.width)
         let visualH = max(1, isRotated ? rawBounds.width : rawBounds.height)
-        // Normalize width to 768pt so PencilKit strokes have uniform thickness across all PDFs
         let targetWidth: CGFloat = 768
         let targetHeight = (visualH / visualW) * targetWidth
         return CGSize(width: targetWidth, height: max(200, targetHeight))
     }
 
-    // MARK: - Note Metadata Mutations
+    // MARK: - Note Metadata & Trash Mutations
 
     func metadata(for noteID: UUID) -> NoteMetadata? {
         index.notes.first { $0.id == noteID }
@@ -285,6 +355,19 @@ final class LibraryStore: ObservableObject {
         saveIndex()
     }
 
+    func setCover(_ cover: CoverStyle?, for noteID: UUID) {
+        guard let idx = index.notes.firstIndex(where: { $0.id == noteID }) else { return }
+        index.notes[idx].coverStyle = cover
+        index.notes[idx].modifiedAt = Date()
+        saveIndex()
+    }
+
+    func setLocked(_ locked: Bool, for noteID: UUID) {
+        guard let idx = index.notes.firstIndex(where: { $0.id == noteID }) else { return }
+        index.notes[idx].isLocked = locked
+        saveIndex()
+    }
+
     func moveNote(id: UUID, toFolder folderID: UUID?) {
         guard let idx = index.notes.firstIndex(where: { $0.id == id }) else { return }
         index.notes[idx].folderID = folderID
@@ -292,7 +375,38 @@ final class LibraryStore: ObservableObject {
         saveIndex()
     }
 
-    func deleteNote(id: UUID) {
+    func moveToTrash(id: UUID) {
+        guard let idx = index.notes.firstIndex(where: { $0.id == id }) else { return }
+        index.notes[idx].isTrashed = true
+        index.notes[idx].trashedAt = Date()
+        saveIndex()
+    }
+
+    func restoreFromTrash(id: UUID) {
+        guard let idx = index.notes.firstIndex(where: { $0.id == id }) else { return }
+        index.notes[idx].isTrashed = false
+        index.notes[idx].trashedAt = nil
+        saveIndex()
+    }
+
+    func restoreAllTrash() {
+        for idx in index.notes.indices where index.notes[idx].isTrashed {
+            index.notes[idx].isTrashed = false
+            index.notes[idx].trashedAt = nil
+        }
+        saveIndex()
+    }
+
+    func emptyTrash() {
+        let trashedIDs = index.notes.filter(\.isTrashed).map(\.id)
+        for id in trashedIDs {
+            try? fileManager.removeItem(at: notebookDirectory(for: id))
+        }
+        index.notes.removeAll { $0.isTrashed }
+        saveIndex()
+    }
+
+    func permanentlyDeleteNote(id: UUID) {
         index.notes.removeAll { $0.id == id }
         try? fileManager.removeItem(at: notebookDirectory(for: id))
         saveIndex()
@@ -316,6 +430,10 @@ final class LibraryStore: ObservableObject {
                 pageCount: source.pageCount,
                 defaultTemplate: source.defaultTemplate,
                 defaultTheme: source.defaultTheme,
+                documentKind: source.documentKind,
+                coverStyle: source.coverStyle,
+                isLocked: false,
+                isTrashed: false,
                 createdAt: now,
                 modifiedAt: now
             )
@@ -328,7 +446,7 @@ final class LibraryStore: ObservableObject {
         }
     }
 
-    // MARK: - Pages, Drawings & Assets
+    // MARK: - Pages, Drawings, Mind Maps, Audio & Assets
 
     func loadPages(for noteID: UUID) -> [NotePage] {
         let url = pagesURL(for: noteID)
@@ -381,6 +499,51 @@ final class LibraryStore: ObservableObject {
         }
     }
 
+    func loadMindMap(for noteID: UUID) -> MindMapNode {
+        let url = mindMapURL(for: noteID)
+        if let data = try? Data(contentsOf: url),
+           let root = try? decoder.decode(MindMapNode.self, from: data) {
+            return root
+        }
+        let title = metadata(for: noteID)?.title ?? "Mind Map"
+        return MindMapNode.starter(title: title)
+    }
+
+    func saveMindMap(_ root: MindMapNode, for noteID: UUID) {
+        if let data = try? encoder.encode(root) {
+            try? data.write(to: mindMapURL(for: noteID), options: .atomic)
+            if let idx = index.notes.firstIndex(where: { $0.id == noteID }) {
+                index.notes[idx].modifiedAt = Date()
+                saveIndex()
+            }
+        }
+    }
+
+    func loadRecordings(for noteID: UUID) -> [AudioRecordingItem] {
+        let url = recordingsURL(for: noteID)
+        guard let data = try? Data(contentsOf: url),
+              let items = try? decoder.decode([AudioRecordingItem].self, from: data) else {
+            return []
+        }
+        return items
+    }
+
+    func saveRecordings(_ items: [AudioRecordingItem], for noteID: UUID) {
+        if let data = try? encoder.encode(items) {
+            try? data.write(to: recordingsURL(for: noteID), options: .atomic)
+        }
+    }
+
+    func newRecordingURL(for noteID: UUID) -> URL {
+        let dir = audioDirectory(for: noteID)
+        try? fileManager.createDirectory(at: dir, withIntermediateDirectories: true)
+        return dir.appendingPathComponent("rec_\(UUID().uuidString).m4a")
+    }
+
+    func recordingURL(filename: String, in noteID: UUID) -> URL {
+        audioDirectory(for: noteID).appendingPathComponent(filename)
+    }
+
     func saveImageAsset(_ imageData: Data, for noteID: UUID) -> String? {
         let assets = assetsDirectory(for: noteID)
         try? fileManager.createDirectory(at: assets, withIntermediateDirectories: true)
@@ -408,6 +571,31 @@ final class LibraryStore: ObservableObject {
 
     func refreshThumbnail(for noteID: UUID, firstPage: NotePage) {
         generateThumbnail(for: noteID, firstPage: firstPage)
+    }
+
+    // MARK: - Flashcard Decks
+
+    @discardableResult
+    func createDeck(title: String) -> FlashcardDeck {
+        let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        let deck = FlashcardDeck(title: trimmed.isEmpty ? "Untitled Deck" : trimmed)
+        flashcardDecks.insert(deck, at: 0)
+        saveFlashcardDecks()
+        return deck
+    }
+
+    func updateDeck(_ deck: FlashcardDeck) {
+        if let idx = flashcardDecks.firstIndex(where: { $0.id == deck.id }) {
+            var updated = deck
+            updated.modifiedAt = Date()
+            flashcardDecks[idx] = updated
+            saveFlashcardDecks()
+        }
+    }
+
+    func deleteDeck(id: UUID) {
+        flashcardDecks.removeAll { $0.id == id }
+        saveFlashcardDecks()
     }
 
     private func generateThumbnail(for noteID: UUID, firstPage: NotePage) {

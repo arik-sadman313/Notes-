@@ -4,6 +4,8 @@
 <dict>
 	<key>CFBundleDevelopmentRegion</key>
 	<string>$(DEVELOPMENT_LANGUAGE)</string>
+	<key>CFBundleDisplayName</key>
+	<string>Notes-</string>
 	<key>CFBundleDocumentTypes</key>
 	<array>
 		<dict>
@@ -19,8 +21,6 @@
 			</array>
 		</dict>
 	</array>
-	<key>CFBundleDisplayName</key>
-	<string>Notes-</string>
 	<key>CFBundleExecutable</key>
 	<string>$(EXECUTABLE_NAME)</string>
 	<key>CFBundleIdentifier</key>
@@ -32,11 +32,17 @@
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
-	<string>1.0</string>
+	<string>1.2.0</string>
 	<key>CFBundleVersion</key>
-	<string>1</string>
+	<string>2</string>
 	<key>LSSupportsOpeningDocumentsInPlace</key>
 	<true/>
+	<key>NSFaceIDUsageDescription</key>
+	<string>Notes- uses Face ID to unlock password-protected notebooks and PDFs.</string>
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>Notes- uses your local Wi-Fi network so you can import PDFs and images from your computer browser.</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>Notes- uses the microphone to record lecture and study audio inside your notebooks.</string>
 	<key>NSPhotoLibraryUsageDescription</key>
 	<string>Notes- needs access to your photo library so you can insert images into your notes and PDFs.</string>
 	<key>UIApplicationSceneManifest</key>
@@ -44,6 +50,10 @@
 		<key>UIApplicationSupportsMultipleScenes</key>
 		<true/>
 	</dict>
+	<key>UIBackgroundModes</key>
+	<array>
+		<string>audio</string>
+	</array>
 	<key>UILaunchScreen</key>
 	<dict/>
 	<key>UISupportedInterfaceOrientations</key>

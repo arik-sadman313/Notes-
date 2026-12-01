@@ -3,6 +3,7 @@ import UniformTypeIdentifiers
 
 struct LibraryView: View {
     @EnvironmentObject private var store: LibraryStore
+    @EnvironmentObject private var security: SecurityManager
     @Binding var pendingOpenNoteID: UUID?
 
     @State private var selectedFilter: LibraryFilter? = .all
@@ -11,7 +12,10 @@ struct LibraryView: View {
     @State private var navigationPath = NavigationPath()
 
     @State private var showingNewNoteSheet = false
+    @State private var showingNewMindMapAlert = false
+    @State private var newMindMapTitle = ""
     @State private var showingPDFImporter = false
+    @State private var showingWiFiImport = false
     @State private var showingNewFolderAlert = false
     @State private var newFolderName = ""
 
@@ -22,8 +26,16 @@ struct LibraryView: View {
     @State private var renameFolderTitle = ""
 
     @State private var movingNote: NoteMetadata?
+    @State private var coverPickerNote: NoteMetadata?
     @State private var exportedPDFURL: URL?
     @State private var showingShareSheet = false
+
+    // Passcode / Lock state
+    @State private var pendingUnlockNote: NoteMetadata?
+    @State private var passcodeInput = ""
+    @State private var pendingSetPasscodeForNote: NoteMetadata?
+    @State private var newPasscodeText = ""
+    @State private var passcodeErrorMessage: String?
 
     private let gridColumns = [
         GridItem(.adaptive(minimum: 165, maximum: 220), spacing: 18)
@@ -47,6 +59,9 @@ struct LibraryView: View {
         case .all: return "All Notes"
         case .favorites: return "Favorites"
         case .pdfs: return "PDFs"
+        case .mindMaps: return "Mind Maps"
+        case .flashcards: return "Flashcards"
+        case .trash: return "Recently Deleted"
         case .folder(let id):
             return store.index.folders.first(where: { $0.id == id })?.name ?? "Folder"
         }
@@ -62,6 +77,20 @@ struct LibraryView: View {
                         .tag(LibraryFilter.favorites)
                     Label("PDFs", systemImage: "doc.richtext")
                         .tag(LibraryFilter.pdfs)
+                    Label("Mind Maps", systemImage: "point.3.connected.trianglepath.dotted")
+                        .tag(LibraryFilter.mindMaps)
+                    Label("Flashcards", systemImage: "rectangle.on.rectangle.angled")
+                        .tag(LibraryFilter.flashcards)
+                    HStack {
+                        Label("Recently Deleted", systemImage: "trash")
+                        Spacer()
+                        if store.trashCount > 0 {
+                            Text("\(store.trashCount)")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                    .tag(LibraryFilter.trash)
                 }
 
                 Section("Folders") {
@@ -104,16 +133,18 @@ struct LibraryView: View {
         } detail: {
             NavigationStack(path: $navigationPath) {
                 Group {
-                    if displayedNotes.isEmpty {
+                    if activeFilter == .flashcards {
+                        FlashcardsLibraryView()
+                    } else if displayedNotes.isEmpty {
                         ContentUnavailableView {
                             Label(
-                                searchText.isEmpty ? "No Notes Yet" : "No Matching Notes",
-                                systemImage: searchText.isEmpty ? "note.text" : "magnifyingglass"
+                                emptyStateTitle,
+                                systemImage: emptyStateIcon
                             )
                         } description: {
-                            Text(searchText.isEmpty ? "Create a note or import a PDF to start marking up." : "Try a different search query.")
+                            Text(emptyStateDescription)
                         } actions: {
-                            if searchText.isEmpty {
+                            if searchText.isEmpty && activeFilter != .trash {
                                 HStack(spacing: 12) {
                                     Button("New Note") {
                                         showingNewNoteSheet = true
@@ -131,7 +162,9 @@ struct LibraryView: View {
                         ScrollView {
                             LazyVGrid(columns: gridColumns, spacing: 20) {
                                 ForEach(displayedNotes) { note in
-                                    NavigationLink(value: note.id) {
+                                    Button {
+                                        handleOpenNote(note)
+                                    } label: {
                                         NoteCardView(
                                             note: note,
                                             thumbnailURL: store.thumbnailURL(for: note.id)
@@ -139,7 +172,11 @@ struct LibraryView: View {
                                     }
                                     .buttonStyle(.plain)
                                     .contextMenu {
-                                        noteContextMenu(for: note)
+                                        if activeFilter == .trash {
+                                            trashContextMenu(for: note)
+                                        } else {
+                                            noteContextMenu(for: note)
+                                        }
                                     }
                                 }
                             }
@@ -150,32 +187,62 @@ struct LibraryView: View {
                 .navigationTitle(navigationTitleText)
                 .searchable(text: $searchText, prompt: "Search notes & PDFs")
                 .toolbar {
-                    ToolbarItemGroup(placement: .topBarTrailing) {
-                        Menu {
-                            Picker("Sort By", selection: $sortOption) {
-                                ForEach(SortOption.allCases) { option in
-                                    Text(option.displayName).tag(option)
-                                }
+                    if activeFilter == .trash && !displayedNotes.isEmpty {
+                        ToolbarItemGroup(placement: .topBarTrailing) {
+                            Button("Recover All") {
+                                store.restoreAllTrash()
                             }
-                        } label: {
-                            Image(systemName: "arrow.up.arrow.down")
+                            Button("Empty Trash", role: .destructive) {
+                                store.emptyTrash()
+                            }
                         }
+                    } else if activeFilter != .flashcards {
+                        ToolbarItemGroup(placement: .topBarTrailing) {
+                            Menu {
+                                Picker("Sort By", selection: $sortOption) {
+                                    ForEach(SortOption.allCases) { option in
+                                        Text(option.displayName).tag(option)
+                                    }
+                                }
+                            } label: {
+                                Image(systemName: "arrow.up.arrow.down")
+                            }
 
-                        Button {
-                            showingPDFImporter = true
-                        } label: {
-                            Label("Import PDF", systemImage: "doc.badge.plus")
-                        }
+                            Button {
+                                showingWiFiImport = true
+                            } label: {
+                                Label("Wi-Fi Import", systemImage: "wifi")
+                            }
 
-                        Button {
-                            showingNewNoteSheet = true
-                        } label: {
-                            Label("New Note", systemImage: "square.and.pencil")
+                            Menu {
+                                Button {
+                                    showingNewNoteSheet = true
+                                } label: {
+                                    Label("New Notebook", systemImage: "note.text.badge.plus")
+                                }
+                                Button {
+                                    newMindMapTitle = ""
+                                    showingNewMindMapAlert = true
+                                } label: {
+                                    Label("New Mind Map", systemImage: "point.3.connected.trianglepath.dotted")
+                                }
+                                Button {
+                                    showingPDFImporter = true
+                                } label: {
+                                    Label("Import PDF", systemImage: "doc.badge.plus")
+                                }
+                            } label: {
+                                Image(systemName: "plus.circle.fill")
+                            }
                         }
                     }
                 }
                 .navigationDestination(for: UUID.self) { noteID in
-                    NoteEditorView(noteID: noteID)
+                    if store.metadata(for: noteID)?.documentKind == .mindMap {
+                        MindMapEditorView(noteID: noteID)
+                    } else {
+                        NoteEditorView(noteID: noteID)
+                    }
                 }
             }
         }
@@ -189,6 +256,14 @@ struct LibraryView: View {
                     orientation: orientation
                 )
                 navigationPath.append(created.id)
+            }
+        }
+        .sheet(isPresented: $showingWiFiImport) {
+            WiFiImportSheet(targetFolderID: currentFolderID)
+        }
+        .sheet(item: $coverPickerNote) { note in
+            CoverPickerSheet(note: note) { chosenCover in
+                store.setCover(chosenCover, for: note.id)
             }
         }
         .fileImporter(
@@ -213,6 +288,14 @@ struct LibraryView: View {
         .sheet(isPresented: $showingShareSheet) {
             if let exportedPDFURL {
                 ActivityShareSheet(items: [exportedPDFURL])
+            }
+        }
+        .alert("New Mind Map", isPresented: $showingNewMindMapAlert) {
+            TextField("Title", text: $newMindMapTitle)
+            Button("Cancel", role: .cancel) {}
+            Button("Create") {
+                let created = store.createMindMap(title: newMindMapTitle, folderID: currentFolderID)
+                navigationPath.append(created.id)
             }
         }
         .alert("New Folder", isPresented: $showingNewFolderAlert) {
@@ -249,6 +332,54 @@ struct LibraryView: View {
                 renamingFolder = nil
             }
         }
+        .alert("Set Document Passcode", isPresented: Binding(
+            get: { pendingSetPasscodeForNote != nil },
+            set: { if !$0 { pendingSetPasscodeForNote = nil } }
+        )) {
+            SecureField("Enter Passcode", text: $newPasscodeText)
+            Button("Cancel", role: .cancel) { pendingSetPasscodeForNote = nil }
+            Button("Lock") {
+                if let target = pendingSetPasscodeForNote, !newPasscodeText.trimmingCharacters(in: .whitespaces).isEmpty {
+                    security.setPasscode(newPasscodeText)
+                    store.setLocked(true, for: target.id)
+                }
+                newPasscodeText = ""
+                pendingSetPasscodeForNote = nil
+            }
+        } message: {
+            Text("This passcode and Face ID / Touch ID will be used to open locked notebooks.")
+        }
+        .alert("Unlock Notebook", isPresented: Binding(
+            get: { pendingUnlockNote != nil },
+            set: { if !$0 { pendingUnlockNote = nil } }
+        )) {
+            SecureField("Passcode", text: $passcodeInput)
+            Button("Cancel", role: .cancel) {
+                passcodeInput = ""
+                pendingUnlockNote = nil
+            }
+            Button("Unlock") {
+                if let target = pendingUnlockNote {
+                    if security.verifyPasscode(passcodeInput) {
+                        navigationPath.append(target.id)
+                        pendingUnlockNote = nil
+                    } else {
+                        passcodeErrorMessage = "Incorrect passcode."
+                    }
+                }
+                passcodeInput = ""
+            }
+        } message: {
+            Text("Enter your passcode to open this protected document.")
+        }
+        .alert("Incorrect Passcode", isPresented: Binding(
+            get: { passcodeErrorMessage != nil },
+            set: { if !$0 { passcodeErrorMessage = nil } }
+        )) {
+            Button("OK", role: .cancel) { passcodeErrorMessage = nil }
+        } message: {
+            Text(passcodeErrorMessage ?? "")
+        }
         .alert("Notice", isPresented: Binding(
             get: { store.lastErrorMessage != nil },
             set: { if !$0 { store.lastErrorMessage = nil } }
@@ -261,6 +392,68 @@ struct LibraryView: View {
             guard let newID else { return }
             navigationPath.append(newID)
             pendingOpenNoteID = nil
+        }
+    }
+
+    private var emptyStateTitle: String {
+        if !searchText.isEmpty { return "No Matching Notes" }
+        switch activeFilter {
+        case .trash: return "Trash is Empty"
+        case .mindMaps: return "No Mind Maps"
+        default: return "No Notes Yet"
+        }
+    }
+
+    private var emptyStateIcon: String {
+        if !searchText.isEmpty { return "magnifyingglass" }
+        switch activeFilter {
+        case .trash: return "trash"
+        case .mindMaps: return "point.3.connected.trianglepath.dotted"
+        default: return "note.text"
+        }
+    }
+
+    private var emptyStateDescription: String {
+        if !searchText.isEmpty { return "Try a different search query." }
+        switch activeFilter {
+        case .trash: return "Deleted notes and PDFs will appear here so you can recover them."
+        case .mindMaps: return "Create a mind map from the + menu."
+        default: return "Create a note or import a PDF to start marking up."
+        }
+    }
+
+    private func handleOpenNote(_ note: NoteMetadata) {
+        if note.isTrashed {
+            store.lastErrorMessage = "Can't open \"\(note.title)\" while it is in Recently Deleted. Recover it first."
+            return
+        }
+        if note.isLocked {
+            Task {
+                let ok = await security.authenticateWithBiometrics()
+                if ok {
+                    navigationPath.append(note.id)
+                } else {
+                    passcodeInput = ""
+                    pendingUnlockNote = note
+                }
+            }
+            return
+        }
+        navigationPath.append(note.id)
+    }
+
+    @ViewBuilder
+    private func trashContextMenu(for note: NoteMetadata) -> some View {
+        Button {
+            store.restoreFromTrash(id: note.id)
+        } label: {
+            Label("Recover", systemImage: "arrow.uturn.backward")
+        }
+
+        Button(role: .destructive) {
+            store.permanentlyDeleteNote(id: note.id)
+        } label: {
+            Label("Delete Permanently", systemImage: "trash.slash")
         }
     }
 
@@ -282,6 +475,27 @@ struct LibraryView: View {
             Label("Rename", systemImage: "pencil")
         }
 
+        if note.documentKind == .notebook {
+            Button {
+                coverPickerNote = note
+            } label: {
+                Label("Choose Cover", systemImage: "book.closed")
+            }
+        }
+
+        Button {
+            if note.isLocked {
+                store.setLocked(false, for: note.id)
+            } else if security.hasPasscode {
+                store.setLocked(true, for: note.id)
+            } else {
+                newPasscodeText = ""
+                pendingSetPasscodeForNote = note
+            }
+        } label: {
+            Label(note.isLocked ? "Remove Lock" : "Lock Document", systemImage: note.isLocked ? "lock.open" : "lock")
+        }
+
         Button {
             movingNote = note
         } label: {
@@ -294,22 +508,24 @@ struct LibraryView: View {
             Label("Duplicate", systemImage: "plus.square.on.square")
         }
 
-        Button {
-            let pages = store.loadPages(for: note.id)
-            if let url = PDFExporter.exportPDF(note: note, pages: pages, store: store) {
-                exportedPDFURL = url
-                showingShareSheet = true
+        if note.documentKind == .notebook {
+            Button {
+                let pages = store.loadPages(for: note.id)
+                if let url = PDFExporter.exportPDF(note: note, pages: pages, store: store) {
+                    exportedPDFURL = url
+                    showingShareSheet = true
+                }
+            } label: {
+                Label("Export PDF", systemImage: "square.and.arrow.up")
             }
-        } label: {
-            Label("Export PDF", systemImage: "square.and.arrow.up")
         }
 
         Divider()
 
         Button(role: .destructive) {
-            store.deleteNote(id: note.id)
+            store.moveToTrash(id: note.id)
         } label: {
-            Label("Delete", systemImage: "trash")
+            Label("Move to Trash", systemImage: "trash")
         }
     }
 }

@@ -143,6 +143,26 @@ struct PageThumbnailsView: View {
                     width: $0.width,
                     height: $0.height
                 )
+            },
+            customStrokes: source.customStrokes.map {
+                CustomStrokeAnnotation(
+                    style: $0.style,
+                    shapeKind: $0.shapeKind,
+                    points: $0.points,
+                    colorHex: $0.colorHex,
+                    lineWidth: $0.lineWidth,
+                    opacity: $0.opacity
+                )
+            },
+            revealers: source.revealers.map {
+                RevealerAnnotation(
+                    x: $0.x,
+                    y: $0.y,
+                    width: $0.width,
+                    height: $0.height,
+                    colorHex: $0.colorHex,
+                    isRevealed: $0.isRevealed
+                )
             }
         )
         let drawing = store.loadDrawing(for: source, in: note.id)

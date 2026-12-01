@@ -84,6 +84,30 @@ enum PageOrientation: String, Codable, CaseIterable, Identifiable {
     }
 }
 
+enum DocumentKind: String, Codable, Hashable {
+    case notebook
+    case mindMap
+}
+
+struct CoverStyle: Codable, Hashable, Identifiable {
+    var id: String
+    var name: String
+    var primaryHex: String
+    var secondaryHex: String
+    var pattern: String // "classic", "gradient", "minimal", "stripe"
+
+    static let presets: [CoverStyle] = [
+        CoverStyle(id: "midnight", name: "Midnight Blue", primaryHex: "#1E3A5F", secondaryHex: "#3A6EA5", pattern: "classic"),
+        CoverStyle(id: "forest", name: "Forest Green", primaryHex: "#1F4E3D", secondaryHex: "#3B7A57", pattern: "classic"),
+        CoverStyle(id: "burgundy", name: "Burgundy", primaryHex: "#6E1D2A", secondaryHex: "#A4384A", pattern: "classic"),
+        CoverStyle(id: "ochre", name: "Warm Amber", primaryHex: "#B5651D", secondaryHex: "#E09F3E", pattern: "gradient"),
+        CoverStyle(id: "lavender", name: "Soft Lavender", primaryHex: "#6B5B95", secondaryHex: "#A29BFE", pattern: "gradient"),
+        CoverStyle(id: "slate", name: "Slate Minimal", primaryHex: "#2C2C2E", secondaryHex: "#48484A", pattern: "minimal"),
+        CoverStyle(id: "sage", name: "Sage Stripe", primaryHex: "#4A7C59", secondaryHex: "#8FC0A9", pattern: "stripe"),
+        CoverStyle(id: "coral", name: "Coral Sunset", primaryHex: "#E05A47", secondaryHex: "#F4A261", pattern: "gradient")
+    ]
+}
+
 struct CodablePoint: Codable, Hashable {
     var x: CGFloat
     var y: CGFloat
@@ -199,7 +223,6 @@ struct RevealerAnnotation: Codable, Identifiable, Hashable {
 }
 
 enum DockToolKind: String, Codable, CaseIterable, Identifiable {
-    // PencilKit tools
     case pen
     case monoline
     case fountainPen
@@ -211,7 +234,6 @@ enum DockToolKind: String, Codable, CaseIterable, Identifiable {
     case pixelEraser
     case lasso
 
-    // Custom NotesPlus-inspired tools
     case singleLine
     case dashedLine
     case doubleLine
@@ -411,8 +433,19 @@ struct NoteMetadata: Codable, Identifiable, Hashable {
     var pageCount: Int
     var defaultTemplate: PaperTemplate
     var defaultTheme: PaperTheme
+    var documentKind: DocumentKind
+    var coverStyle: CoverStyle?
+    var isLocked: Bool
+    var isTrashed: Bool
+    var trashedAt: Date?
     var createdAt: Date
     var modifiedAt: Date
+
+    enum CodingKeys: String, CodingKey {
+        case id, title, folderID, isFavorite, hasPDF, pageCount
+        case defaultTemplate, defaultTheme, documentKind, coverStyle
+        case isLocked, isTrashed, trashedAt, createdAt, modifiedAt
+    }
 
     init(
         id: UUID = UUID(),
@@ -423,6 +456,11 @@ struct NoteMetadata: Codable, Identifiable, Hashable {
         pageCount: Int = 1,
         defaultTemplate: PaperTemplate = .lined,
         defaultTheme: PaperTheme = .white,
+        documentKind: DocumentKind = .notebook,
+        coverStyle: CoverStyle? = nil,
+        isLocked: Bool = false,
+        isTrashed: Bool = false,
+        trashedAt: Date? = nil,
         createdAt: Date = Date(),
         modifiedAt: Date = Date()
     ) {
@@ -434,8 +472,32 @@ struct NoteMetadata: Codable, Identifiable, Hashable {
         self.pageCount = pageCount
         self.defaultTemplate = defaultTemplate
         self.defaultTheme = defaultTheme
+        self.documentKind = documentKind
+        self.coverStyle = coverStyle
+        self.isLocked = isLocked
+        self.isTrashed = isTrashed
+        self.trashedAt = trashedAt
         self.createdAt = createdAt
         self.modifiedAt = modifiedAt
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(UUID.self, forKey: .id)
+        title = try c.decode(String.self, forKey: .title)
+        folderID = try c.decodeIfPresent(UUID.self, forKey: .folderID)
+        isFavorite = try c.decodeIfPresent(Bool.self, forKey: .isFavorite) ?? false
+        hasPDF = try c.decodeIfPresent(Bool.self, forKey: .hasPDF) ?? false
+        pageCount = try c.decodeIfPresent(Int.self, forKey: .pageCount) ?? 1
+        defaultTemplate = try c.decodeIfPresent(PaperTemplate.self, forKey: .defaultTemplate) ?? .lined
+        defaultTheme = try c.decodeIfPresent(PaperTheme.self, forKey: .defaultTheme) ?? .white
+        documentKind = try c.decodeIfPresent(DocumentKind.self, forKey: .documentKind) ?? .notebook
+        coverStyle = try c.decodeIfPresent(CoverStyle.self, forKey: .coverStyle)
+        isLocked = try c.decodeIfPresent(Bool.self, forKey: .isLocked) ?? false
+        isTrashed = try c.decodeIfPresent(Bool.self, forKey: .isTrashed) ?? false
+        trashedAt = try c.decodeIfPresent(Date.self, forKey: .trashedAt)
+        createdAt = try c.decode(Date.self, forKey: .createdAt)
+        modifiedAt = try c.decode(Date.self, forKey: .modifiedAt)
     }
 }
 
@@ -540,9 +602,10 @@ struct NotePage: Codable, Identifiable, Hashable {
     var images: [ImageAnnotation]
     var customStrokes: [CustomStrokeAnnotation]
     var revealers: [RevealerAnnotation]
+    var isBookmarked: Bool
 
     enum CodingKeys: String, CodingKey {
-        case id, kind, width, height, drawingFilename, textBoxes, images, customStrokes, revealers
+        case id, kind, width, height, drawingFilename, textBoxes, images, customStrokes, revealers, isBookmarked
     }
 
     init(
@@ -554,7 +617,8 @@ struct NotePage: Codable, Identifiable, Hashable {
         textBoxes: [TextBoxAnnotation] = [],
         images: [ImageAnnotation] = [],
         customStrokes: [CustomStrokeAnnotation] = [],
-        revealers: [RevealerAnnotation] = []
+        revealers: [RevealerAnnotation] = [],
+        isBookmarked: Bool = false
     ) {
         self.id = id
         self.kind = kind
@@ -565,6 +629,7 @@ struct NotePage: Codable, Identifiable, Hashable {
         self.images = images
         self.customStrokes = customStrokes
         self.revealers = revealers
+        self.isBookmarked = isBookmarked
     }
 
     init(from decoder: Decoder) throws {
@@ -578,10 +643,114 @@ struct NotePage: Codable, Identifiable, Hashable {
         images = try container.decodeIfPresent([ImageAnnotation].self, forKey: .images) ?? []
         customStrokes = try container.decodeIfPresent([CustomStrokeAnnotation].self, forKey: .customStrokes) ?? []
         revealers = try container.decodeIfPresent([RevealerAnnotation].self, forKey: .revealers) ?? []
+        isBookmarked = try container.decodeIfPresent(Bool.self, forKey: .isBookmarked) ?? false
     }
 
     var size: CGSize {
         CGSize(width: width, height: height)
+    }
+}
+
+struct AudioRecordingItem: Codable, Identifiable, Hashable {
+    var id: UUID
+    var filename: String
+    var title: String
+    var duration: TimeInterval
+    var createdAt: Date
+
+    init(
+        id: UUID = UUID(),
+        filename: String,
+        title: String,
+        duration: TimeInterval,
+        createdAt: Date = Date()
+    ) {
+        self.id = id
+        self.filename = filename
+        self.title = title
+        self.duration = duration
+        self.createdAt = createdAt
+    }
+}
+
+struct MindMapNode: Codable, Identifiable, Hashable {
+    var id: UUID
+    var topic: String
+    var colorHex: String
+    var isCollapsed: Bool
+    var children: [MindMapNode]
+
+    init(
+        id: UUID = UUID(),
+        topic: String,
+        colorHex: String = "#007AFF",
+        isCollapsed: Bool = false,
+        children: [MindMapNode] = []
+    ) {
+        self.id = id
+        self.topic = topic
+        self.colorHex = colorHex
+        self.isCollapsed = isCollapsed
+        self.children = children
+    }
+
+    static func starter(title: String) -> MindMapNode {
+        MindMapNode(
+            topic: title.isEmpty ? "Main Topic" : title,
+            colorHex: "#1C1C1E",
+            children: [
+                MindMapNode(topic: "Key Idea 1", colorHex: "#007AFF", children: [
+                    MindMapNode(topic: "Detail A", colorHex: "#007AFF"),
+                    MindMapNode(topic: "Detail B", colorHex: "#007AFF")
+                ]),
+                MindMapNode(topic: "Key Idea 2", colorHex: "#34C759"),
+                MindMapNode(topic: "Questions", colorHex: "#FF9500")
+            ]
+        )
+    }
+}
+
+struct FlashcardItem: Codable, Identifiable, Hashable {
+    var id: UUID
+    var front: String
+    var back: String
+    var isStarred: Bool
+    var createdAt: Date
+
+    init(
+        id: UUID = UUID(),
+        front: String,
+        back: String,
+        isStarred: Bool = false,
+        createdAt: Date = Date()
+    ) {
+        self.id = id
+        self.front = front
+        self.back = back
+        self.isStarred = isStarred
+        self.createdAt = createdAt
+    }
+}
+
+struct FlashcardDeck: Codable, Identifiable, Hashable {
+    var id: UUID
+    var title: String
+    var cards: [FlashcardItem]
+    var createdAt: Date
+    var modifiedAt: Date
+
+    init(
+        id: UUID = UUID(),
+        title: String,
+        cards: [FlashcardItem] = [],
+        createdAt: Date = Date(),
+        modifiedAt: Date = Date()
+    ) {
+        self.id = id
+        self.title = title
+        self.cards = cards
+        self.createdAt = createdAt
+        self.modifiedAt = modifiedAt
     }
 }
 
@@ -613,6 +782,9 @@ enum LibraryFilter: Hashable {
     case all
     case favorites
     case pdfs
+    case mindMaps
+    case flashcards
+    case trash
     case folder(UUID)
 }
 
