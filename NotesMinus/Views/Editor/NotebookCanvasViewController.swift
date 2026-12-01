@@ -262,12 +262,14 @@ final class NotebookCanvasViewController: UIViewController, UIScrollViewDelegate
             object: noteID,
             queue: .main
         ) { [weak self] _ in
-            guard let self, !self.recentlyBroadcastedPagesNote else { return }
-            let latest = self.store.loadPages(for: self.noteID)
-            if latest != self.pages {
-                self.pages = latest
-                self.recalculateLayout(forceRemount: false)
-                self.delegate?.canvasController(self, didUpdatePages: latest)
+            MainActor.assumeIsolated {
+                guard let self, !self.recentlyBroadcastedPagesNote else { return }
+                let latest = self.store.loadPages(for: self.noteID)
+                if latest != self.pages {
+                    self.pages = latest
+                    self.recalculateLayout(forceRemount: false)
+                    self.delegate?.canvasController(self, didUpdatePages: latest)
+                }
             }
         }
 
@@ -276,26 +278,25 @@ final class NotebookCanvasViewController: UIViewController, UIScrollViewDelegate
             object: nil,
             queue: .main
         ) { [weak self] notification in
-            guard let self,
-                  let changedPageID = notification.object as? UUID,
-                  !self.recentlyBroadcastedDrawingPageIDs.contains(changedPageID),
-                  self.pendingDrawings[changedPageID] == nil,
-                  let mounted = self.mountedPages[changedPageID] else {
-                return
+            let changedPageID = notification.object as? UUID
+            MainActor.assumeIsolated {
+                guard let self,
+                      let changedPageID,
+                      !self.recentlyBroadcastedDrawingPageIDs.contains(changedPageID),
+                      self.pendingDrawings[changedPageID] == nil,
+                      let mounted = self.mountedPages[changedPageID] else {
+                    return
+                }
+                mounted.reloadDrawingFromDisk()
             }
-            mounted.reloadDrawingFromDisk()
         }
     }
 
     // MARK: - Tool Picker
 
     private func setupToolPickerIfNeeded() {
-        guard toolPicker == nil, let window = view.window else { return }
-        if #available(iOS 14.0, *) {
-            toolPicker = PKToolPicker.shared(for: window)
-        } else {
-            toolPicker = PKToolPicker()
-        }
+        guard toolPicker == nil else { return }
+        toolPicker = PKToolPicker()
         applyToolStateToMountedPages()
     }
 

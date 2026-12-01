@@ -2,6 +2,8 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 struct LibraryView: View {
+    @Binding var pendingOpenNoteID: UUID?
+
     @EnvironmentObject private var store: LibraryStore
     @EnvironmentObject private var security: SecurityManager
 
@@ -473,6 +475,19 @@ struct LibraryView: View {
                 }
             }
         }
+        .onAppear {
+            consumePendingOpenNote()
+        }
+        .onChange(of: pendingOpenNoteID) { _, _ in
+            consumePendingOpenNote()
+        }
+    }
+
+    private func consumePendingOpenNote() {
+        guard let targetID = pendingOpenNoteID else { return }
+        selectedFilter = .all
+        openNoteOnNavigationPath(targetID)
+        pendingOpenNoteID = nil
     }
 
     private var emptyStateTitle: String {

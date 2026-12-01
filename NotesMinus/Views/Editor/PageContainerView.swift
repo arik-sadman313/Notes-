@@ -833,10 +833,11 @@ final class AnnotationTextBoxView: UIView, UITextViewDelegate {
         let accessory = UIInputView(frame: CGRect(x: 0, y: 0, width: 320, height: 48), inputViewStyle: .keyboard)
         accessory.allowsSelfSizing = false
 
-        let doneButton = UIButton(type: .system)
-        doneButton.setTitle("Done", for: .normal)
+        var doneConfig = UIButton.Configuration.plain()
+        doneConfig.title = "Done"
+        doneConfig.contentInsets = NSDirectionalEdgeInsets(top: 6, leading: 12, bottom: 6, trailing: 12)
+        let doneButton = UIButton(configuration: doneConfig)
         doneButton.titleLabel?.font = .systemFont(ofSize: 15, weight: .semibold)
-        doneButton.contentEdgeInsets = UIEdgeInsets(top: 6, left: 12, bottom: 6, right: 12)
         doneButton.addTarget(self, action: #selector(finishEditing), for: .touchUpInside)
         doneButton.translatesAutoresizingMaskIntoConstraints = false
 
