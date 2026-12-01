@@ -12,12 +12,15 @@ struct NotebookCanvasView: UIViewControllerRepresentable {
     @Binding var toolMode: EditorToolMode
     @Binding var allowsFingerDrawing: Bool
     @Binding var isToolPickerVisible: Bool
+    @Binding var dockState: ToolDockState
+    @Binding var isRulerActive: Bool
     @Binding var canUndo: Bool
     @Binding var canRedo: Bool
     @Binding var scrollToPageIndex: Int?
 
     let store: LibraryStore
     let commandProxy: CanvasCommandProxy
+    let onRequestReturnToPen: () -> Void
 
     func makeUIViewController(context: Context) -> NotebookCanvasViewController {
         let controller = NotebookCanvasViewController(noteID: noteID, store: store)
@@ -32,7 +35,9 @@ struct NotebookCanvasView: UIViewControllerRepresentable {
             pages: pages,
             toolMode: toolMode,
             allowsFingerDrawing: allowsFingerDrawing,
-            isToolPickerVisible: isToolPickerVisible
+            isToolPickerVisible: isToolPickerVisible,
+            dockState: dockState,
+            isRulerActive: isRulerActive
         )
         if let target = scrollToPageIndex {
             uiViewController.scrollToPage(at: target)
@@ -71,6 +76,10 @@ struct NotebookCanvasView: UIViewControllerRepresentable {
             if parent.canUndo != canUndo { parent.canUndo = canUndo }
             if parent.canRedo != canRedo { parent.canRedo = canRedo }
         }
+
+        func canvasControllerDidRequestReturnToPen(_ controller: NotebookCanvasViewController) {
+            parent.onRequestReturnToPen()
+        }
     }
 }
 
@@ -92,6 +101,7 @@ protocol NotebookCanvasViewControllerDelegate: AnyObject {
     func canvasController(_ controller: NotebookCanvasViewController, didUpdateActivePageIndex index: Int)
     func canvasController(_ controller: NotebookCanvasViewController, didUpdatePageAnnotations page: NotePage)
     func canvasController(_ controller: NotebookCanvasViewController, didUpdateUndoState canUndo: Bool, canRedo: Bool)
+    func canvasControllerDidRequestReturnToPen(_ controller: NotebookCanvasViewController)
 }
 
 // MARK: - UIKit Multi-Page Zoomable ScrollView Controller
@@ -115,6 +125,8 @@ final class NotebookCanvasViewController: UIViewController, UIScrollViewDelegate
     private var toolMode: EditorToolMode = .draw
     private var allowsFingerDrawing: Bool = false
     private var isToolPickerVisible: Bool = true
+    private var dockState: ToolDockState = ToolDockState()
+    private var isRulerActive: Bool = false
     private var didSetInitialZoom = false
     private var lastLayoutWidth: CGFloat = 0
 
@@ -171,7 +183,9 @@ final class NotebookCanvasViewController: UIViewController, UIScrollViewDelegate
         pages: [NotePage],
         toolMode: EditorToolMode,
         allowsFingerDrawing: Bool,
-        isToolPickerVisible: Bool
+        isToolPickerVisible: Bool,
+        dockState: ToolDockState,
+        isRulerActive: Bool
     ) {
         let structureChanged = (pages.map(\.id) != self.pages.map(\.id)) ||
             (pages.map(\.size) != self.pages.map(\.size))
@@ -180,6 +194,8 @@ final class NotebookCanvasViewController: UIViewController, UIScrollViewDelegate
         self.toolMode = toolMode
         self.allowsFingerDrawing = allowsFingerDrawing
         self.isToolPickerVisible = isToolPickerVisible
+        self.dockState = dockState
+        self.isRulerActive = isRulerActive
 
         if structureChanged {
             rebuildPages()
@@ -190,9 +206,10 @@ final class NotebookCanvasViewController: UIViewController, UIScrollViewDelegate
                         page: page,
                         pdfDocument: resolvePDF(for: page),
                         toolMode: toolMode,
-                        allowsFingerDrawing: allowsFingerDrawing
+                        allowsFingerDrawing: allowsFingerDrawing,
+                        dockState: dockState,
+                        isRulerActive: isRulerActive
                     )
-                    pageView.setToolMode(toolMode, allowsFingerDrawing: allowsFingerDrawing)
                 }
             }
         }
@@ -247,7 +264,12 @@ final class NotebookCanvasViewController: UIViewController, UIScrollViewDelegate
 
             let originX = (canvasWidth - page.width) / 2.0
             pageView.frame = CGRect(x: originX, y: currentY, width: page.width, height: page.height)
-            pageView.setToolMode(toolMode, allowsFingerDrawing: allowsFingerDrawing)
+            pageView.applyToolState(
+                toolMode: toolMode,
+                allowsFingerDrawing: allowsFingerDrawing,
+                dockState: dockState,
+                isRulerActive: isRulerActive
+            )
 
             pageView.onDrawingChanged = { [weak self] changedPage, newDrawing in
                 guard let self else { return }
@@ -265,6 +287,11 @@ final class NotebookCanvasViewController: UIViewController, UIScrollViewDelegate
             pageView.onAnnotationsChanged = { [weak self] updatedPage in
                 guard let self else { return }
                 self.delegate?.canvasController(self, didUpdatePageAnnotations: updatedPage)
+            }
+
+            pageView.onEraserFinished = { [weak self] in
+                guard let self else { return }
+                self.delegate?.canvasControllerDidRequestReturnToPen(self)
             }
 
             toolPicker.addObserver(pageView.canvasView)
@@ -317,9 +344,9 @@ final class NotebookCanvasViewController: UIViewController, UIScrollViewDelegate
 
     private func updateToolPickerVisibility() {
         guard let activeID = activePageID, let activeCanvas = pageViews[activeID]?.canvasView else { return }
-        let shouldShow = (toolMode == .draw) && isToolPickerVisible
-        toolPicker.setVisible(shouldShow, forFirstResponder: activeCanvas)
-        if shouldShow && !activeCanvas.isFirstResponder {
+        let shouldShowSystemPicker = (toolMode == .draw) && isToolPickerVisible && dockState.useSystemToolPicker
+        toolPicker.setVisible(shouldShowSystemPicker, forFirstResponder: activeCanvas)
+        if shouldShowSystemPicker && !activeCanvas.isFirstResponder {
             activeCanvas.becomeFirstResponder()
         }
     }

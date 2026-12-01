@@ -70,6 +70,376 @@ final class TiledPDFPageUIView: UIView {
     }
 }
 
+// MARK: - Passive Stroke Tracker for Auto-Shape Hold-to-Snap & Custom Eraser
+
+final class PassiveStrokeTrackerRecognizer: UIGestureRecognizer {
+    var allowsFingerInput: Bool = true
+    var onStrokeMoved: (([CGPoint]) -> Void)?
+    var onStrokeEnded: (([CGPoint]) -> Void)?
+    var onHoldTriggered: (([CGPoint]) -> Void)?
+    var onEraserDrag: ((CGPoint) -> Void)?
+
+    private var points: [CGPoint] = []
+    private var holdWorkItem: DispatchWorkItem?
+    private var lastAnchorPoint: CGPoint = .zero
+    private var holdFired = false
+
+    override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
+        guard let touch = touches.first else { return }
+        if !allowsFingerInput && touch.type != .pencil {
+            state = .failed
+            return
+        }
+        let pt = touch.location(in: view)
+        points = [pt]
+        lastAnchorPoint = pt
+        holdFired = false
+        scheduleHoldTimer()
+        onEraserDrag?(pt)
+        state = .possible
+    }
+
+    override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent) {
+        guard let touch = touches.first else { return }
+        let pt = touch.location(in: view)
+        points.append(pt)
+        onStrokeMoved?(points)
+        onEraserDrag?(pt)
+
+        if hypot(pt.x - lastAnchorPoint.x, pt.y - lastAnchorPoint.y) > 8 {
+            lastAnchorPoint = pt
+            holdFired = false
+            scheduleHoldTimer()
+        }
+    }
+
+    override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent) {
+        holdWorkItem?.cancel()
+        holdWorkItem = nil
+        onStrokeEnded?(points)
+        points.removeAll()
+        state = .failed
+    }
+
+    override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent) {
+        holdWorkItem?.cancel()
+        holdWorkItem = nil
+        points.removeAll()
+        state = .failed
+    }
+
+    private func scheduleHoldTimer() {
+        holdWorkItem?.cancel()
+        let item = DispatchWorkItem { [weak self] in
+            guard let self, !self.holdFired, self.points.count >= 4 else { return }
+            self.holdFired = true
+            self.onHoldTriggered?(self.points)
+        }
+        holdWorkItem = item
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.45, execute: item)
+    }
+}
+
+// MARK: - Custom Vector Ink, Vanish Laser & Revealer Layer
+
+final class CustomInkOverlayView: UIView {
+    var customStrokes: [CustomStrokeAnnotation] = [] { didSet { setNeedsDisplay() } }
+    var revealers: [RevealerAnnotation] = [] { didSet { setNeedsDisplay() } }
+
+    var activeSlot: DockToolSlot = DockToolSlot(kind: .pen)
+    var allowsFingerDrawing: Bool = true
+    var autoShapeEnabled: Bool = true
+    var vanishDuration: Double = 2.0
+
+    var onCustomStrokeAdded: ((CustomStrokeAnnotation) -> Void)?
+    var onRevealerAdded: ((RevealerAnnotation) -> Void)?
+    var onRevealerToggled: ((UUID) -> Void)?
+    var onRevealerDeleted: ((UUID) -> Void)?
+
+    private var livePoints: [CGPoint] = []
+    private var liveSnappedShape: RecognizedShape?
+    private var liveRevealerStart: CGPoint?
+    private var liveRevealerCurrent: CGPoint?
+    private var holdWorkItem: DispatchWorkItem?
+    private var lastAnchorPoint: CGPoint = .zero
+    private var selectedRevealerID: UUID?
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        backgroundColor = .clear
+        isOpaque = false
+        isMultipleTouchEnabled = false
+    }
+
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    override func draw(_ rect: CGRect) {
+        guard let cg = UIGraphicsGetCurrentContext() else { return }
+
+        for stroke in customStrokes {
+            CustomStrokeRenderer.draw(stroke, in: cg)
+        }
+
+        if let preview = makeLiveStrokeAnnotation() {
+            CustomStrokeRenderer.draw(preview, in: cg)
+        }
+
+        for revealer in revealers {
+            CustomStrokeRenderer.drawRevealer(revealer, in: cg, forExport: false)
+            if revealer.id == selectedRevealerID {
+                cg.saveGState()
+                cg.setStrokeColor(UIColor.systemBlue.cgColor)
+                cg.setLineWidth(2.0)
+                cg.stroke(revealer.frame.insetBy(dx: -2, dy: -2))
+                cg.restoreGState()
+            }
+        }
+
+        if let start = liveRevealerStart, let end = liveRevealerCurrent {
+            let previewRect = makeRevealerRect(from: start, to: end)
+            let temp = RevealerAnnotation(
+                x: previewRect.origin.x,
+                y: previewRect.origin.y,
+                width: previewRect.width,
+                height: previewRect.height,
+                colorHex: activeSlot.colorHex,
+                isRevealed: false
+            )
+            CustomStrokeRenderer.drawRevealer(temp, in: cg, forExport: false)
+        }
+    }
+
+    private func makeLiveStrokeAnnotation() -> CustomStrokeAnnotation? {
+        guard let style = activeSlot.kind.customStrokeStyle, livePoints.count >= 2 else { return nil }
+        if let snapped = liveSnappedShape {
+            switch snapped {
+            case .line(let start, let end):
+                return CustomStrokeAnnotation(
+                    style: style,
+                    shapeKind: .line,
+                    points: [CodablePoint(start), CodablePoint(end)],
+                    colorHex: activeSlot.colorHex,
+                    lineWidth: activeSlot.width,
+                    opacity: activeSlot.opacity
+                )
+            case .oval(let rect):
+                return CustomStrokeAnnotation(
+                    style: style,
+                    shapeKind: .oval,
+                    points: [CodablePoint(rect.origin), CodablePoint(CGPoint(x: rect.maxX, y: rect.maxY))],
+                    colorHex: activeSlot.colorHex,
+                    lineWidth: activeSlot.width,
+                    opacity: activeSlot.opacity
+                )
+            case .rectangle(let rect):
+                return CustomStrokeAnnotation(
+                    style: style,
+                    shapeKind: .rectangle,
+                    points: [CodablePoint(rect.origin), CodablePoint(CGPoint(x: rect.maxX, y: rect.maxY))],
+                    colorHex: activeSlot.colorHex,
+                    lineWidth: activeSlot.width,
+                    opacity: activeSlot.opacity
+                )
+            }
+        }
+        return CustomStrokeAnnotation(
+            style: style,
+            shapeKind: .polyline,
+            points: livePoints.map(CodablePoint.init),
+            colorHex: activeSlot.colorHex,
+            lineWidth: activeSlot.width,
+            opacity: activeSlot.opacity
+        )
+    }
+
+    private func makeRevealerRect(from a: CGPoint, to b: CGPoint) -> CGRect {
+        let rawW = abs(b.x - a.x)
+        let rawH = abs(b.y - a.y)
+        let height = max(26, rawH)
+        let minY = rawH < 26 ? (min(a.y, b.y) - 13) : min(a.y, b.y)
+        return CGRect(x: min(a.x, b.x), y: max(0, minY), width: max(32, rawW), height: height)
+    }
+
+    // MARK: - Touch Handling
+
+    override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
+        guard let touch = touches.first else { return }
+        if !allowsFingerDrawing && touch.type != .pencil { return }
+        let pt = touch.location(in: self)
+
+        if activeSlot.kind == .revealer {
+            if let hit = revealers.last(where: { $0.frame.insetBy(dx: -6, dy: -6).contains(pt) }) {
+                onRevealerToggled?(hit.id)
+                return
+            }
+            liveRevealerStart = pt
+            liveRevealerCurrent = pt
+            setNeedsDisplay()
+            return
+        }
+
+        if activeSlot.kind == .vanishLaser || activeSlot.kind.customStrokeStyle != nil {
+            livePoints = [pt]
+            liveSnappedShape = nil
+            lastAnchorPoint = pt
+            if activeSlot.kind.customStrokeStyle != nil {
+                scheduleHoldTimer()
+            }
+            setNeedsDisplay()
+        }
+    }
+
+    override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent?) {
+        guard let touch = touches.first else { return }
+        if !allowsFingerDrawing && touch.type != .pencil { return }
+        let pt = touch.location(in: self)
+
+        if activeSlot.kind == .revealer, liveRevealerStart != nil {
+            liveRevealerCurrent = pt
+            setNeedsDisplay()
+            return
+        }
+
+        guard !livePoints.isEmpty else { return }
+        if let last = livePoints.last, hypot(pt.x - last.x, pt.y - last.y) >= 2.0 {
+            livePoints.append(pt)
+        }
+
+        if activeSlot.kind.customStrokeStyle != nil,
+           hypot(pt.x - lastAnchorPoint.x, pt.y - lastAnchorPoint.y) > 8 {
+            lastAnchorPoint = pt
+            liveSnappedShape = nil
+            scheduleHoldTimer()
+        }
+        setNeedsDisplay()
+    }
+
+    override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) {
+        holdWorkItem?.cancel()
+        holdWorkItem = nil
+
+        if activeSlot.kind == .revealer, let start = liveRevealerStart, let end = liveRevealerCurrent {
+            let rect = makeRevealerRect(from: start, to: end)
+            liveRevealerStart = nil
+            liveRevealerCurrent = nil
+            if rect.width >= 20 {
+                let item = RevealerAnnotation(
+                    x: rect.origin.x,
+                    y: rect.origin.y,
+                    width: rect.width,
+                    height: rect.height,
+                    colorHex: activeSlot.colorHex,
+                    isRevealed: false
+                )
+                onRevealerAdded?(item)
+            }
+            setNeedsDisplay()
+            return
+        }
+
+        if activeSlot.kind == .vanishLaser {
+            let pts = livePoints
+            livePoints.removeAll()
+            setNeedsDisplay()
+            emitVanishingLaser(points: pts)
+            return
+        }
+
+        if let committed = makeLiveStrokeAnnotation() {
+            let simplified = committed.shapeKind == .polyline
+                ? CustomStrokeAnnotation(
+                    style: committed.style,
+                    shapeKind: .polyline,
+                    points: downsample(livePoints, minDistance: 3.0).map(CodablePoint.init),
+                    colorHex: committed.colorHex,
+                    lineWidth: committed.lineWidth,
+                    opacity: committed.opacity
+                )
+                : committed
+            livePoints.removeAll()
+            liveSnappedShape = nil
+            setNeedsDisplay()
+            if simplified.points.count >= 2 {
+                onCustomStrokeAdded?(simplified)
+            }
+        } else {
+            livePoints.removeAll()
+            liveSnappedShape = nil
+            setNeedsDisplay()
+        }
+    }
+
+    override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) {
+        holdWorkItem?.cancel()
+        holdWorkItem = nil
+        livePoints.removeAll()
+        liveSnappedShape = nil
+        liveRevealerStart = nil
+        liveRevealerCurrent = nil
+        setNeedsDisplay()
+    }
+
+    private func scheduleHoldTimer() {
+        holdWorkItem?.cancel()
+        guard autoShapeEnabled else { return }
+        let item = DispatchWorkItem { [weak self] in
+            guard let self, let recognized = ShapeSnapper.recognize(points: self.livePoints) else { return }
+            self.liveSnappedShape = recognized
+            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+            self.setNeedsDisplay()
+        }
+        holdWorkItem = item
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.42, execute: item)
+    }
+
+    private func downsample(_ pts: [CGPoint], minDistance: CGFloat) -> [CGPoint] {
+        guard pts.count > 2 else { return pts }
+        var out = [pts[0]]
+        for p in pts.dropFirst().dropLast() {
+            if let prev = out.last, hypot(p.x - prev.x, p.y - prev.y) >= minDistance {
+                out.append(p)
+            }
+        }
+        if let last = pts.last { out.append(last) }
+        return out
+    }
+
+    private func emitVanishingLaser(points: [CGPoint]) {
+        guard points.count >= 2 else { return }
+        let path = UIBezierPath()
+        path.move(to: points[0])
+        for p in points.dropFirst() { path.addLine(to: p) }
+
+        let shapeLayer = CAShapeLayer()
+        shapeLayer.path = path.cgPath
+        shapeLayer.fillColor = UIColor.clear.cgColor
+        shapeLayer.strokeColor = UIColor(hex: activeSlot.colorHex).cgColor
+        shapeLayer.lineWidth = max(3, activeSlot.width)
+        shapeLayer.lineCap = .round
+        shapeLayer.lineJoin = .round
+        shapeLayer.shadowColor = UIColor(hex: activeSlot.colorHex).cgColor
+        shapeLayer.shadowRadius = 6
+        shapeLayer.shadowOpacity = 0.85
+        shapeLayer.shadowOffset = .zero
+        layer.addSublayer(shapeLayer)
+
+        let anim = CABasicAnimation(keyPath: "opacity")
+        anim.fromValue = 1.0
+        anim.toValue = 0.0
+        anim.duration = max(0.5, vanishDuration)
+        anim.fillMode = .forwards
+        anim.isRemovedOnCompletion = false
+        CATransaction.begin()
+        CATransaction.setCompletionBlock {
+            shapeLayer.removeFromSuperlayer()
+        }
+        shapeLayer.add(anim, forKey: "fadeOut")
+        CATransaction.commit()
+    }
+}
+
 // MARK: - Draggable / Resizable Image Annotation
 
 final class AnnotationImageView: UIView {
@@ -344,14 +714,15 @@ final class AnnotationTextBoxView: UIView, UITextViewDelegate {
     }
 }
 
-// MARK: - Single Page Container (Background + Annotations + PencilKit)
+// MARK: - Single Page Container (Background + Annotations + Custom Ink + PencilKit)
 
-final class PageContainerView: UIView, PKCanvasViewDelegate {
+final class PageContainerView: UIView, PKCanvasViewDelegate, UIGestureRecognizerDelegate {
     private(set) var page: NotePage
     let canvasView = PKCanvasView()
     private let paperView = PaperTemplateUIView()
     private let pdfView = TiledPDFPageUIView()
     private let annotationsOverlay = UIView()
+    private let customInkOverlay = CustomInkOverlayView()
 
     private var selectedAnnotationID: UUID?
     private var textBoxViews: [UUID: AnnotationTextBoxView] = [:]
@@ -360,8 +731,14 @@ final class PageContainerView: UIView, PKCanvasViewDelegate {
     var onDrawingChanged: ((NotePage, PKDrawing) -> Void)?
     var onPageActivated: ((NotePage) -> Void)?
     var onAnnotationsChanged: ((NotePage) -> Void)?
+    var onEraserFinished: (() -> Void)?
 
     private var imageLoader: ((String) -> UIImage?)?
+    private var currentToolMode: EditorToolMode = .draw
+    private var currentDockState: ToolDockState = ToolDockState()
+    private var passiveTracker: PassiveStrokeTrackerRecognizer?
+    private var pendingAutoShape: RecognizedShape?
+    private var isApplyingAutoShape = false
 
     init(
         page: NotePage,
@@ -403,6 +780,36 @@ final class PageContainerView: UIView, PKCanvasViewDelegate {
         tapOverlay.cancelsTouchesInView = false
         annotationsOverlay.addGestureRecognizer(tapOverlay)
 
+        customInkOverlay.frame = bounds
+        customInkOverlay.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        customInkOverlay.onCustomStrokeAdded = { [weak self] stroke in
+            guard let self else { return }
+            self.page.customStrokes.append(stroke)
+            self.customInkOverlay.customStrokes = self.page.customStrokes
+            self.onPageActivated?(self.page)
+            self.onAnnotationsChanged?(self.page)
+        }
+        customInkOverlay.onRevealerAdded = { [weak self] revealer in
+            guard let self else { return }
+            self.page.revealers.append(revealer)
+            self.customInkOverlay.revealers = self.page.revealers
+            self.onPageActivated?(self.page)
+            self.onAnnotationsChanged?(self.page)
+        }
+        customInkOverlay.onRevealerToggled = { [weak self] id in
+            guard let self, let idx = self.page.revealers.firstIndex(where: { $0.id == id }) else { return }
+            self.page.revealers[idx].isRevealed.toggle()
+            self.customInkOverlay.revealers = self.page.revealers
+            self.onAnnotationsChanged?(self.page)
+        }
+        customInkOverlay.onRevealerDeleted = { [weak self] id in
+            guard let self else { return }
+            self.page.revealers.removeAll { $0.id == id }
+            self.customInkOverlay.revealers = self.page.revealers
+            self.onAnnotationsChanged?(self.page)
+        }
+        addSubview(customInkOverlay)
+
         canvasView.frame = bounds
         canvasView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         canvasView.backgroundColor = .clear
@@ -412,15 +819,41 @@ final class PageContainerView: UIView, PKCanvasViewDelegate {
         canvasView.delegate = self
         addSubview(canvasView)
 
+        let tracker = PassiveStrokeTrackerRecognizer(target: nil, action: nil)
+        tracker.cancelsTouchesInView = false
+        tracker.delaysTouchesBegan = false
+        tracker.delaysTouchesEnded = false
+        tracker.delegate = self
+        tracker.onHoldTriggered = { [weak self] pts in
+            guard let self else { return }
+            guard !self.currentDockState.useSystemToolPicker,
+                  self.currentDockState.autoShapeEnabled,
+                  self.currentDockState.selectedSlot.kind.isInkingPen,
+                  let shape = ShapeSnapper.recognize(points: pts) else { return }
+            self.pendingAutoShape = shape
+            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        }
+        tracker.onEraserDrag = { [weak self] pt in
+            guard let self else { return }
+            guard !self.currentDockState.useSystemToolPicker,
+                  self.currentDockState.selectedSlot.kind.isEraser else { return }
+            self.eraseCustomInkAndRevealers(at: pt)
+        }
+        canvasView.addGestureRecognizer(tracker)
+        passiveTracker = tracker
+
         configureBackground(with: pdfDocument)
         rebuildAnnotationViews()
+        syncCustomOverlayData()
     }
 
     func update(
         page: NotePage,
         pdfDocument: PDFDocument?,
         toolMode: EditorToolMode,
-        allowsFingerDrawing: Bool
+        allowsFingerDrawing: Bool,
+        dockState: ToolDockState,
+        isRulerActive: Bool
     ) {
         let needsRebuild = (self.page.textBoxes != page.textBoxes) || (self.page.images != page.images)
         let kindChanged = (self.page.kind != page.kind)
@@ -432,23 +865,90 @@ final class PageContainerView: UIView, PKCanvasViewDelegate {
         if needsRebuild {
             rebuildAnnotationViews()
         }
-
-        setToolMode(toolMode, allowsFingerDrawing: allowsFingerDrawing)
+        syncCustomOverlayData()
+        applyToolState(
+            toolMode: toolMode,
+            allowsFingerDrawing: allowsFingerDrawing,
+            dockState: dockState,
+            isRulerActive: isRulerActive
+        )
     }
 
-    private var currentToolMode: EditorToolMode = .draw
+    func applyToolState(
+        toolMode: EditorToolMode,
+        allowsFingerDrawing: Bool,
+        dockState: ToolDockState,
+        isRulerActive: Bool
+    ) {
+        currentToolMode = toolMode
+        currentDockState = dockState
+        passiveTracker?.allowsFingerInput = allowsFingerDrawing
 
-    func setToolMode(_ mode: EditorToolMode, allowsFingerDrawing: Bool) {
-        currentToolMode = mode
+        customInkOverlay.activeSlot = dockState.selectedSlot
+        customInkOverlay.allowsFingerDrawing = allowsFingerDrawing
+        customInkOverlay.autoShapeEnabled = dockState.autoShapeEnabled
+        customInkOverlay.vanishDuration = dockState.vanishDuration
+
         canvasView.drawingPolicy = allowsFingerDrawing ? .anyInput : .pencilOnly
-        switch mode {
+        canvasView.isRulerActive = (toolMode == .draw) && isRulerActive
+
+        if !dockState.useSystemToolPicker {
+            canvasView.tool = makePKTool(from: dockState.selectedSlot)
+        }
+
+        switch toolMode {
         case .draw:
-            canvasView.isUserInteractionEnabled = true
-            annotationsOverlay.isUserInteractionEnabled = false
             clearSelection()
+            if dockState.useSystemToolPicker || dockState.selectedSlot.kind.isPencilKitTool {
+                canvasView.isUserInteractionEnabled = true
+                customInkOverlay.isUserInteractionEnabled = false
+                annotationsOverlay.isUserInteractionEnabled = false
+            } else {
+                canvasView.isUserInteractionEnabled = false
+                customInkOverlay.isUserInteractionEnabled = true
+                annotationsOverlay.isUserInteractionEnabled = false
+            }
         case .pan, .text:
             canvasView.isUserInteractionEnabled = false
+            customInkOverlay.isUserInteractionEnabled = false
             annotationsOverlay.isUserInteractionEnabled = true
+        }
+    }
+
+    private func makePKTool(from slot: DockToolSlot) -> PKTool {
+        let color = UIColor(hex: slot.colorHex).withAlphaComponent(slot.opacity)
+        switch slot.kind {
+        case .pen:
+            return PKInkingTool(.pen, color: color, width: slot.width)
+        case .monoline:
+            return PKInkingTool(.monoline, color: color, width: slot.width)
+        case .fountainPen:
+            return PKInkingTool(.fountainPen, color: color, width: slot.width)
+        case .pencil:
+            return PKInkingTool(.pencil, color: color, width: slot.width)
+        case .watercolor:
+            return PKInkingTool(.watercolor, color: color, width: slot.width)
+        case .crayon:
+            return PKInkingTool(.crayon, color: color, width: slot.width)
+        case .highlighter:
+            return PKInkingTool(.marker, color: color, width: slot.width)
+        case .vectorEraser:
+            return PKEraserTool(.vector, width: slot.width)
+        case .pixelEraser:
+            return PKEraserTool(.bitmap, width: slot.width)
+        case .lasso:
+            return PKLassoTool()
+        default:
+            return PKInkingTool(.pen, color: color, width: slot.width)
+        }
+    }
+
+    private func syncCustomOverlayData() {
+        if customInkOverlay.customStrokes != page.customStrokes {
+            customInkOverlay.customStrokes = page.customStrokes
+        }
+        if customInkOverlay.revealers != page.revealers {
+            customInkOverlay.revealers = page.revealers
         }
     }
 
@@ -501,8 +1001,15 @@ final class PageContainerView: UIView, PKCanvasViewDelegate {
 
     @objc private func handleOverlayTap(_ gesture: UITapGestureRecognizer) {
         let point = gesture.location(in: annotationsOverlay)
-        // Ignore taps inside existing subviews
         for sub in annotationsOverlay.subviews where sub.frame.contains(point) {
+            return
+        }
+
+        if currentToolMode == .pan,
+           let hitIdx = page.revealers.lastIndex(where: { $0.frame.insetBy(dx: -6, dy: -6).contains(point) }) {
+            page.revealers[hitIdx].isRevealed.toggle()
+            customInkOverlay.revealers = page.revealers
+            onAnnotationsChanged?(page)
             return
         }
 
@@ -527,6 +1034,52 @@ final class PageContainerView: UIView, PKCanvasViewDelegate {
             clearSelection()
             endEditing(true)
         }
+    }
+
+    private func eraseCustomInkAndRevealers(at point: CGPoint) {
+        let hitRadius: CGFloat = max(16, currentDockState.selectedSlot.width)
+        let beforeStrokeCount = page.customStrokes.count
+        let beforeRevealerCount = page.revealers.count
+
+        page.customStrokes.removeAll { stroke in
+            strokeHitsPoint(stroke, point: point, radius: hitRadius)
+        }
+        page.revealers.removeAll { revealer in
+            revealer.frame.insetBy(dx: -8, dy: -8).contains(point)
+        }
+
+        if page.customStrokes.count != beforeStrokeCount || page.revealers.count != beforeRevealerCount {
+            syncCustomOverlayData()
+            onAnnotationsChanged?(page)
+        }
+    }
+
+    private func strokeHitsPoint(_ stroke: CustomStrokeAnnotation, point: CGPoint, radius: CGFloat) -> Bool {
+        let pts = stroke.points.map(\.cgPoint)
+        guard pts.count >= 2 else { return false }
+        if stroke.shapeKind == .rectangle || stroke.shapeKind == .oval,
+           let a = pts.first, let b = pts.last {
+            let rect = CGRect(x: min(a.x, b.x), y: min(a.y, b.y), width: abs(b.x - a.x), height: abs(b.y - a.y))
+            let outer = rect.insetBy(dx: -radius, dy: -radius)
+            let inner = rect.insetBy(dx: radius, dy: radius)
+            return outer.contains(point) && !inner.contains(point)
+        }
+        for idx in 0..<(pts.count - 1) {
+            if distanceFromPoint(point, toSegmentA: pts[idx], b: pts[idx + 1]) <= radius {
+                return true
+            }
+        }
+        return false
+    }
+
+    private func distanceFromPoint(_ p: CGPoint, toSegmentA a: CGPoint, b: CGPoint) -> CGFloat {
+        let dx = b.x - a.x
+        let dy = b.y - a.y
+        let lenSq = dx * dx + dy * dy
+        guard lenSq > 0.001 else { return hypot(p.x - a.x, p.y - a.y) }
+        let t = max(0, min(1, ((p.x - a.x) * dx + (p.y - a.y) * dy) / lenSq))
+        let proj = CGPoint(x: a.x + t * dx, y: a.y + t * dy)
+        return hypot(p.x - proj.x, p.y - proj.y)
     }
 
     private func defaultTextHex() -> String {
@@ -575,13 +1128,46 @@ final class PageContainerView: UIView, PKCanvasViewDelegate {
         onAnnotationsChanged?(page)
     }
 
+    // MARK: - UIGestureRecognizerDelegate
+
+    func gestureRecognizer(
+        _ gestureRecognizer: UIGestureRecognizer,
+        shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer
+    ) -> Bool {
+        true
+    }
+
     // MARK: - PKCanvasViewDelegate
 
     func canvasViewDidBeginUsingTool(_ canvasView: PKCanvasView) {
+        pendingAutoShape = nil
         onPageActivated?(page)
     }
 
+    func canvasViewDidEndUsingTool(_ canvasView: PKCanvasView) {
+        if !currentDockState.useSystemToolPicker && currentDockState.selectedSlot.kind.isEraser {
+            onEraserFinished?()
+        }
+    }
+
     func canvasViewDrawingDidChange(_ canvasView: PKCanvasView) {
+        if !isApplyingAutoShape,
+           let shape = pendingAutoShape,
+           let inking = canvasView.tool as? PKInkingTool,
+           !canvasView.drawing.strokes.isEmpty {
+            pendingAutoShape = nil
+            isApplyingAutoShape = true
+            var strokes = canvasView.drawing.strokes
+            strokes.removeLast()
+            let snapped = ShapeSnapper.makePKStroke(
+                for: shape,
+                using: inking.ink,
+                width: max(2, inking.width)
+            )
+            strokes.append(snapped)
+            canvasView.drawing = PKDrawing(strokes: strokes)
+            isApplyingAutoShape = false
+        }
         onDrawingChanged?(page, canvasView.drawing)
     }
 }

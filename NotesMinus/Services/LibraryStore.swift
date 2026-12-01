@@ -433,10 +433,18 @@ final class LibraryStore: ObservableObject {
                 }
             }
 
+            for stroke in firstPage.customStrokes {
+                CustomStrokeRenderer.draw(stroke, in: cg)
+            }
+
             let drawing = loadDrawing(for: firstPage, in: noteID)
             if !drawing.bounds.isEmpty {
                 let drawingImage = drawing.image(from: pageRect, scale: 1.0)
                 drawingImage.draw(in: pageRect)
+            }
+
+            for revealer in firstPage.revealers {
+                CustomStrokeRenderer.drawRevealer(revealer, in: cg, forExport: false)
             }
         }
 

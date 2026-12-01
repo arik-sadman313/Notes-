@@ -10,11 +10,13 @@
 		979F0813A3491D2F075BCEA1 /* NoteModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3103B0E48A2C6918BC4DACDD /* NoteModels.swift */; };
 		36D5AF8087B9D2EB871EFC6B /* LibraryStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = F6FF9AE2934AAAECC81BB459 /* LibraryStore.swift */; };
 		5CC95F9B001D51627A7E0ECF /* Renderers.swift in Sources */ = {isa = PBXBuildFile; fileRef = BA9D399E377A4BE9C2DE52E2 /* Renderers.swift */; };
+		7E9F9DA3332C60284DFD61A7 /* ShapeSnapper.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6B1A5002A694F019F084C999 /* ShapeSnapper.swift */; };
 		3F76D14AC04DE534B43419FB /* PDFExporter.swift in Sources */ = {isa = PBXBuildFile; fileRef = 11F694B264DAD08BC1D66661 /* PDFExporter.swift */; };
 		BA42A5D85DEF7E14189F4214 /* LibraryView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4E084E961A85C8B8F817D1D1 /* LibraryView.swift */; };
 		DBA57F6DB6805DE76CBC2044 /* NoteCardView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2752D61F1E80F397A860DFBF /* NoteCardView.swift */; };
 		6CFCC2811C3FF4EE10F70EFA /* NewNoteSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8C1F454A2C122F8140E8FC32 /* NewNoteSheet.swift */; };
 		F6C048363A7234E7A74C6D8F /* NoteEditorView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 38BB10FB6B9180CB82BFC90D /* NoteEditorView.swift */; };
+		C8C2F5DBB9B75938D4BAE32D /* FloatingToolDock.swift in Sources */ = {isa = PBXBuildFile; fileRef = 93E7B7EE39A5BC88CC66D6EF /* FloatingToolDock.swift */; };
 		6C9775891302F6046E7F304A /* NotebookCanvasViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = F73D7AAAC4892846C5FB4CB3 /* NotebookCanvasViewController.swift */; };
 		377BF015359127D068E0CA32 /* PageContainerView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9E66D1B7FC8FD404691BB1AE /* PageContainerView.swift */; };
 		8F3C504E11CFE4D00B7A1384 /* PageThumbnailsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = DD68025234034849522745CA /* PageThumbnailsView.swift */; };
@@ -26,11 +28,13 @@
 		3103B0E48A2C6918BC4DACDD /* NoteModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "NoteModels.swift"; path = "NotesMinus/Models/NoteModels.swift"; sourceTree = SOURCE_ROOT; };
 		F6FF9AE2934AAAECC81BB459 /* LibraryStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "LibraryStore.swift"; path = "NotesMinus/Services/LibraryStore.swift"; sourceTree = SOURCE_ROOT; };
 		BA9D399E377A4BE9C2DE52E2 /* Renderers.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "Renderers.swift"; path = "NotesMinus/Services/Renderers.swift"; sourceTree = SOURCE_ROOT; };
+		6B1A5002A694F019F084C999 /* ShapeSnapper.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "ShapeSnapper.swift"; path = "NotesMinus/Services/ShapeSnapper.swift"; sourceTree = SOURCE_ROOT; };
 		11F694B264DAD08BC1D66661 /* PDFExporter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "PDFExporter.swift"; path = "NotesMinus/Services/PDFExporter.swift"; sourceTree = SOURCE_ROOT; };
 		4E084E961A85C8B8F817D1D1 /* LibraryView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "LibraryView.swift"; path = "NotesMinus/Views/Library/LibraryView.swift"; sourceTree = SOURCE_ROOT; };
 		2752D61F1E80F397A860DFBF /* NoteCardView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "NoteCardView.swift"; path = "NotesMinus/Views/Library/NoteCardView.swift"; sourceTree = SOURCE_ROOT; };
 		8C1F454A2C122F8140E8FC32 /* NewNoteSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "NewNoteSheet.swift"; path = "NotesMinus/Views/Library/NewNoteSheet.swift"; sourceTree = SOURCE_ROOT; };
 		38BB10FB6B9180CB82BFC90D /* NoteEditorView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "NoteEditorView.swift"; path = "NotesMinus/Views/Editor/NoteEditorView.swift"; sourceTree = SOURCE_ROOT; };
+		93E7B7EE39A5BC88CC66D6EF /* FloatingToolDock.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "FloatingToolDock.swift"; path = "NotesMinus/Views/Editor/FloatingToolDock.swift"; sourceTree = SOURCE_ROOT; };
 		F73D7AAAC4892846C5FB4CB3 /* NotebookCanvasViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "NotebookCanvasViewController.swift"; path = "NotesMinus/Views/Editor/NotebookCanvasViewController.swift"; sourceTree = SOURCE_ROOT; };
 		9E66D1B7FC8FD404691BB1AE /* PageContainerView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "PageContainerView.swift"; path = "NotesMinus/Views/Editor/PageContainerView.swift"; sourceTree = SOURCE_ROOT; };
 		DD68025234034849522745CA /* PageThumbnailsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "PageThumbnailsView.swift"; path = "NotesMinus/Views/Editor/PageThumbnailsView.swift"; sourceTree = SOURCE_ROOT; };
@@ -91,6 +95,7 @@
 			children = (
 				F6FF9AE2934AAAECC81BB459 /* LibraryStore.swift */,
 				BA9D399E377A4BE9C2DE52E2 /* Renderers.swift */,
+				6B1A5002A694F019F084C999 /* ShapeSnapper.swift */,
 				11F694B264DAD08BC1D66661 /* PDFExporter.swift */,
 			);
 			name = "Services";
@@ -119,6 +124,7 @@
 			isa = PBXGroup;
 			children = (
 				38BB10FB6B9180CB82BFC90D /* NoteEditorView.swift */,
+				93E7B7EE39A5BC88CC66D6EF /* FloatingToolDock.swift */,
 				F73D7AAAC4892846C5FB4CB3 /* NotebookCanvasViewController.swift */,
 				9E66D1B7FC8FD404691BB1AE /* PageContainerView.swift */,
 				DD68025234034849522745CA /* PageThumbnailsView.swift */,
@@ -189,11 +195,13 @@
 				979F0813A3491D2F075BCEA1 /* NoteModels.swift in Sources */,
 				36D5AF8087B9D2EB871EFC6B /* LibraryStore.swift in Sources */,
 				5CC95F9B001D51627A7E0ECF /* Renderers.swift in Sources */,
+				7E9F9DA3332C60284DFD61A7 /* ShapeSnapper.swift in Sources */,
 				3F76D14AC04DE534B43419FB /* PDFExporter.swift in Sources */,
 				BA42A5D85DEF7E14189F4214 /* LibraryView.swift in Sources */,
 				DBA57F6DB6805DE76CBC2044 /* NoteCardView.swift in Sources */,
 				6CFCC2811C3FF4EE10F70EFA /* NewNoteSheet.swift in Sources */,
 				F6C048363A7234E7A74C6D8F /* NoteEditorView.swift in Sources */,
+				C8C2F5DBB9B75938D4BAE32D /* FloatingToolDock.swift in Sources */,
 				6C9775891302F6046E7F304A /* NotebookCanvasViewController.swift in Sources */,
 				377BF015359127D068E0CA32 /* PageContainerView.swift in Sources */,
 				8F3C504E11CFE4D00B7A1384 /* PageThumbnailsView.swift in Sources */,

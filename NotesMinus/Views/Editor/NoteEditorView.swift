@@ -11,6 +11,11 @@ struct NoteEditorView: View {
     @State private var toolMode: EditorToolMode = .draw
     @State private var allowsFingerDrawing: Bool = true
     @State private var isToolPickerVisible: Bool = true
+    @State private var isRulerActive: Bool = false
+    @State private var isDockCollapsed: Bool = false
+    @State private var dockState: ToolDockState = Self.loadDockState()
+    @State private var lastWritingSlotID: UUID?
+
     @State private var canUndo: Bool = false
     @State private var canRedo: Bool = false
     @State private var scrollToPageIndex: Int?
@@ -25,12 +30,14 @@ struct NoteEditorView: View {
 
     @State private var commandProxy = CanvasCommandProxy()
 
+    private static let dockDefaultsKey = "NotesMinus.ToolDockState.v1"
+
     private var note: NoteMetadata? {
         store.metadata(for: noteID)
     }
 
     var body: some View {
-        ZStack(alignment: .bottomLeading) {
+        ZStack {
             NotebookCanvasView(
                 noteID: noteID,
                 pages: $pages,
@@ -38,22 +45,42 @@ struct NoteEditorView: View {
                 toolMode: $toolMode,
                 allowsFingerDrawing: $allowsFingerDrawing,
                 isToolPickerVisible: $isToolPickerVisible,
+                dockState: $dockState,
+                isRulerActive: $isRulerActive,
                 canUndo: $canUndo,
                 canRedo: $canRedo,
                 scrollToPageIndex: $scrollToPageIndex,
                 store: store,
-                commandProxy: commandProxy
+                commandProxy: commandProxy,
+                onRequestReturnToPen: returnToPreviousPenIfNeeded
             )
             .ignoresSafeArea(.container, edges: .bottom)
 
-            if !pages.isEmpty {
-                Text("Page \(activePageIndex + 1) of \(pages.count)")
-                    .font(.caption.monospacedDigit())
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 5)
-                    .background(.ultraThinMaterial, in: Capsule())
-                    .padding(14)
-                    .allowsHitTesting(false)
+            VStack {
+                Spacer()
+                HStack(alignment: .bottom) {
+                    if !pages.isEmpty {
+                        Text("Page \(activePageIndex + 1)/\(pages.count)")
+                            .font(.caption.monospacedDigit())
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 5)
+                            .background(.ultraThinMaterial, in: Capsule())
+                            .allowsHitTesting(false)
+                    }
+
+                    Spacer()
+                }
+                .padding(.horizontal, 14)
+
+                if toolMode == .draw && !dockState.useSystemToolPicker {
+                    FloatingToolDock(
+                        dockState: $dockState,
+                        isRulerActive: $isRulerActive,
+                        isCollapsed: $isDockCollapsed
+                    )
+                    .padding(.horizontal, 12)
+                    .padding(.bottom, 12)
+                }
             }
         }
         .navigationBarBackButtonHidden(true)
@@ -116,8 +143,16 @@ struct NoteEditorView: View {
 
                 Menu {
                     if toolMode == .draw {
-                        Toggle(isOn: $isToolPickerVisible) {
-                            Label("Show Ink Palette", systemImage: "paintpalette")
+                        if dockState.useSystemToolPicker {
+                            Toggle(isOn: $isToolPickerVisible) {
+                                Label("Show System Ink Palette", systemImage: "paintpalette")
+                            }
+                        }
+                        Toggle(isOn: $dockState.useSystemToolPicker) {
+                            Label("Use Apple System Tool Picker", systemImage: "pencil.and.outline")
+                        }
+                        Toggle(isOn: $isRulerActive) {
+                            Label("Show Ruler", systemImage: "ruler")
                         }
                     }
 
@@ -139,6 +174,14 @@ struct NoteEditorView: View {
                         Label("Add Page at End", systemImage: "doc.badge.plus")
                     }
 
+                    if hasCustomStrokesOnActivePage {
+                        Button(role: .destructive) {
+                            clearCustomStrokesOnActivePage()
+                        } label: {
+                            Label("Clear Custom Lines on Page", systemImage: "trash")
+                        }
+                    }
+
                     Divider()
 
                     Button {
@@ -153,6 +196,15 @@ struct NoteEditorView: View {
         }
         .onAppear {
             pages = store.loadPages(for: noteID)
+            if dockState.selectedSlot.kind.isInkingPen {
+                lastWritingSlotID = dockState.selectedSlotID
+            }
+        }
+        .onChange(of: dockState) { _, newValue in
+            Self.saveDockState(newValue)
+            if newValue.selectedSlot.kind.isInkingPen {
+                lastWritingSlotID = newValue.selectedSlotID
+            }
         }
         .onChange(of: selectedPhotoItem) { _, newItem in
             guard let newItem else { return }
@@ -200,6 +252,26 @@ struct NoteEditorView: View {
         }
     }
 
+    private func returnToPreviousPenIfNeeded() {
+        guard dockState.returnToPenAfterEraser,
+              dockState.selectedSlot.kind.isEraser,
+              let targetID = lastWritingSlotID,
+              dockState.slots.contains(where: { $0.id == targetID }) else { return }
+        dockState.selectedSlotID = targetID
+    }
+
+    private var hasCustomStrokesOnActivePage: Bool {
+        guard activePageIndex >= 0, activePageIndex < pages.count else { return false }
+        return !pages[activePageIndex].customStrokes.isEmpty || !pages[activePageIndex].revealers.isEmpty
+    }
+
+    private func clearCustomStrokesOnActivePage() {
+        guard activePageIndex >= 0, activePageIndex < pages.count else { return }
+        pages[activePageIndex].customStrokes.removeAll()
+        pages[activePageIndex].revealers.removeAll()
+        store.savePages(pages, for: noteID)
+    }
+
     private var activePageIsNote: Bool {
         guard activePageIndex >= 0, activePageIndex < pages.count else { return false }
         if case .note = pages[activePageIndex].kind { return true }
@@ -245,6 +317,21 @@ struct NoteEditorView: View {
         if let url = PDFExporter.exportPDF(note: note, pages: pages, store: store) {
             exportedPDFURL = url
             showingShareSheet = true
+        }
+    }
+
+    private static func loadDockState() -> ToolDockState {
+        guard let data = UserDefaults.standard.data(forKey: dockDefaultsKey),
+              let decoded = try? JSONDecoder().decode(ToolDockState.self, from: data),
+              !decoded.slots.isEmpty else {
+            return ToolDockState()
+        }
+        return decoded
+    }
+
+    private static func saveDockState(_ state: ToolDockState) {
+        if let data = try? JSONEncoder().encode(state) {
+            UserDefaults.standard.set(data, forKey: dockDefaultsKey)
         }
     }
 }

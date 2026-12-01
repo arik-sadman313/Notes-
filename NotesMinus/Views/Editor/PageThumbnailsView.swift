@@ -202,9 +202,15 @@ private struct PageThumbnailPreview: View {
                     PDFPageRenderer.draw(pdfPage: pdfPage, in: rect, context: cg)
                 }
             }
+            for stroke in page.customStrokes {
+                CustomStrokeRenderer.draw(stroke, in: cg)
+            }
             let drawing = store.loadDrawing(for: page, in: noteID)
             if !drawing.bounds.isEmpty {
                 drawing.image(from: rect, scale: 1.0).draw(in: rect)
+            }
+            for revealer in page.revealers {
+                CustomStrokeRenderer.drawRevealer(revealer, in: cg, forExport: false)
             }
         }
     }

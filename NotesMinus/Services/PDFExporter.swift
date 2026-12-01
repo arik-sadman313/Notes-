@@ -74,11 +74,21 @@ enum PDFExporter {
                         )
                     }
 
-                    // 4. PencilKit strokes
+                    // 4. Custom line/shape strokes
+                    for stroke in page.customStrokes {
+                        CustomStrokeRenderer.draw(stroke, in: cg)
+                    }
+
+                    // 5. PencilKit strokes
                     let drawing = store.loadDrawing(for: page, in: note.id)
                     if !drawing.bounds.isEmpty {
                         let strokeImage = drawing.image(from: pageBounds, scale: 2.0)
                         strokeImage.draw(in: pageBounds)
+                    }
+
+                    // 6. Unrevealed study tape bars
+                    for revealer in page.revealers {
+                        CustomStrokeRenderer.drawRevealer(revealer, in: cg, forExport: true)
                     }
                 }
             }

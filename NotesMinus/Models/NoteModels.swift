@@ -78,9 +78,313 @@ enum PageOrientation: String, Codable, CaseIterable, Identifiable {
 
     var pageSize: CGSize {
         switch self {
-        case .portrait: return CGSize(width: 768, height: 994) // US Letter scaled to 768pt width
+        case .portrait: return CGSize(width: 768, height: 994)
         case .landscape: return CGSize(width: 994, height: 768)
         }
+    }
+}
+
+struct CodablePoint: Codable, Hashable {
+    var x: CGFloat
+    var y: CGFloat
+
+    init(_ point: CGPoint) {
+        self.x = point.x
+        self.y = point.y
+    }
+
+    init(x: CGFloat, y: CGFloat) {
+        self.x = x
+        self.y = y
+    }
+
+    var cgPoint: CGPoint {
+        CGPoint(x: x, y: y)
+    }
+}
+
+enum CustomStrokeStyle: String, Codable, CaseIterable, Identifiable {
+    case singleLine
+    case dashedLine
+    case doubleLine
+    case tripleLine
+    case wavyLine
+    case doubleWavyLine
+
+    var id: String { rawValue }
+
+    var displayName: String {
+        switch self {
+        case .singleLine: return "Line Pen"
+        case .dashedLine: return "Dotted"
+        case .doubleLine: return "Double"
+        case .tripleLine: return "Triple"
+        case .wavyLine: return "Wavy"
+        case .doubleWavyLine: return "2x Wavy"
+        }
+    }
+}
+
+enum VectorShapeKind: String, Codable, Hashable {
+    case polyline
+    case line
+    case rectangle
+    case oval
+}
+
+struct CustomStrokeAnnotation: Codable, Identifiable, Hashable {
+    var id: UUID
+    var style: CustomStrokeStyle
+    var shapeKind: VectorShapeKind
+    var points: [CodablePoint]
+    var colorHex: String
+    var lineWidth: CGFloat
+    var opacity: CGFloat
+
+    init(
+        id: UUID = UUID(),
+        style: CustomStrokeStyle,
+        shapeKind: VectorShapeKind = .polyline,
+        points: [CodablePoint],
+        colorHex: String,
+        lineWidth: CGFloat = 3.0,
+        opacity: CGFloat = 1.0
+    ) {
+        self.id = id
+        self.style = style
+        self.shapeKind = shapeKind
+        self.points = points
+        self.colorHex = colorHex
+        self.lineWidth = lineWidth
+        self.opacity = opacity
+    }
+}
+
+struct RevealerAnnotation: Codable, Identifiable, Hashable {
+    var id: UUID
+    var x: CGFloat
+    var y: CGFloat
+    var width: CGFloat
+    var height: CGFloat
+    var colorHex: String
+    var isRevealed: Bool
+
+    init(
+        id: UUID = UUID(),
+        x: CGFloat,
+        y: CGFloat,
+        width: CGFloat,
+        height: CGFloat,
+        colorHex: String = "#3A86FF",
+        isRevealed: Bool = false
+    ) {
+        self.id = id
+        self.x = x
+        self.y = y
+        self.width = max(28, width)
+        self.height = max(18, height)
+        self.colorHex = colorHex
+        self.isRevealed = isRevealed
+    }
+
+    var frame: CGRect {
+        get { CGRect(x: x, y: y, width: width, height: height) }
+        set {
+            x = newValue.origin.x
+            y = newValue.origin.y
+            width = max(28, newValue.size.width)
+            height = max(18, newValue.size.height)
+        }
+    }
+}
+
+enum DockToolKind: String, Codable, CaseIterable, Identifiable {
+    // PencilKit tools
+    case pen
+    case monoline
+    case fountainPen
+    case pencil
+    case watercolor
+    case crayon
+    case highlighter
+    case vectorEraser
+    case pixelEraser
+    case lasso
+
+    // Custom NotesPlus-inspired tools
+    case singleLine
+    case dashedLine
+    case doubleLine
+    case tripleLine
+    case wavyLine
+    case doubleWavyLine
+    case vanishLaser
+    case revealer
+
+    var id: String { rawValue }
+
+    var displayName: String {
+        switch self {
+        case .pen: return "Pen"
+        case .monoline: return "Monoline"
+        case .fountainPen: return "Fountain"
+        case .pencil: return "Pencil"
+        case .watercolor: return "Watercolor"
+        case .crayon: return "Crayon"
+        case .highlighter: return "Highlighter"
+        case .vectorEraser: return "Stroke Eraser"
+        case .pixelEraser: return "Pixel Eraser"
+        case .lasso: return "Lasso"
+        case .singleLine: return "Single Line"
+        case .dashedLine: return "Dotted Line"
+        case .doubleLine: return "Double Line"
+        case .tripleLine: return "Triple Line"
+        case .wavyLine: return "Wavy Line"
+        case .doubleWavyLine: return "Double Wavy"
+        case .vanishLaser: return "Laser"
+        case .revealer: return "Revealer"
+        }
+    }
+
+    var systemImage: String {
+        switch self {
+        case .pen: return "pencil.tip"
+        case .monoline: return "scribble"
+        case .fountainPen: return "paintbrush.pointed"
+        case .pencil: return "pencil"
+        case .watercolor: return "drop.halffull"
+        case .crayon: return "pencil.line"
+        case .highlighter: return "highlighter"
+        case .vectorEraser: return "eraser"
+        case .pixelEraser: return "eraser.fill"
+        case .lasso: return "lasso"
+        case .singleLine: return "line.diagonal"
+        case .dashedLine: return "line.horizontal.3.decrease"
+        case .doubleLine: return "equal"
+        case .tripleLine: return "line.3.horizontal"
+        case .wavyLine: return "water.waves"
+        case .doubleWavyLine: return "waveform.path"
+        case .vanishLaser: return "laser.burst"
+        case .revealer: return "rectangle.inset.filled"
+        }
+    }
+
+    var isPencilKitTool: Bool {
+        switch self {
+        case .pen, .monoline, .fountainPen, .pencil, .watercolor, .crayon, .highlighter, .vectorEraser, .pixelEraser, .lasso:
+            return true
+        case .singleLine, .dashedLine, .doubleLine, .tripleLine, .wavyLine, .doubleWavyLine, .vanishLaser, .revealer:
+            return false
+        }
+    }
+
+    var isInkingPen: Bool {
+        switch self {
+        case .pen, .monoline, .fountainPen, .pencil, .watercolor, .crayon, .highlighter,
+             .singleLine, .dashedLine, .doubleLine, .tripleLine, .wavyLine, .doubleWavyLine:
+            return true
+        case .vectorEraser, .pixelEraser, .lasso, .vanishLaser, .revealer:
+            return false
+        }
+    }
+
+    var isEraser: Bool {
+        self == .vectorEraser || self == .pixelEraser
+    }
+
+    var supportsColorAndWidth: Bool {
+        switch self {
+        case .vectorEraser, .pixelEraser, .lasso:
+            return false
+        default:
+            return true
+        }
+    }
+
+    var customStrokeStyle: CustomStrokeStyle? {
+        switch self {
+        case .singleLine: return .singleLine
+        case .dashedLine: return .dashedLine
+        case .doubleLine: return .doubleLine
+        case .tripleLine: return .tripleLine
+        case .wavyLine: return .wavyLine
+        case .doubleWavyLine: return .doubleWavyLine
+        default: return nil
+        }
+    }
+}
+
+struct DockToolSlot: Codable, Identifiable, Equatable {
+    var id: UUID
+    var kind: DockToolKind
+    var colorHex: String
+    var width: CGFloat
+    var opacity: CGFloat
+
+    init(
+        id: UUID = UUID(),
+        kind: DockToolKind,
+        colorHex: String = "#1C1C1E",
+        width: CGFloat = 3.5,
+        opacity: CGFloat = 1.0
+    ) {
+        self.id = id
+        self.kind = kind
+        self.colorHex = colorHex
+        self.width = width
+        self.opacity = opacity
+    }
+
+    static func defaultSlots() -> [DockToolSlot] {
+        [
+            DockToolSlot(kind: .pen, colorHex: "#1C1C1E", width: 3.5),
+            DockToolSlot(kind: .fountainPen, colorHex: "#0055D4", width: 4.5),
+            DockToolSlot(kind: .monoline, colorHex: "#1C1C1E", width: 3.0),
+            DockToolSlot(kind: .pencil, colorHex: "#3A3A3C", width: 4.0),
+            DockToolSlot(kind: .highlighter, colorHex: "#FFD60A", width: 18.0, opacity: 0.45),
+            DockToolSlot(kind: .watercolor, colorHex: "#FF3B30", width: 12.0, opacity: 0.75),
+            DockToolSlot(kind: .crayon, colorHex: "#34C759", width: 8.0),
+            DockToolSlot(kind: .singleLine, colorHex: "#007AFF", width: 3.0),
+            DockToolSlot(kind: .dashedLine, colorHex: "#FF3B30", width: 3.0),
+            DockToolSlot(kind: .doubleLine, colorHex: "#007AFF", width: 2.5),
+            DockToolSlot(kind: .tripleLine, colorHex: "#AF52DE", width: 2.2),
+            DockToolSlot(kind: .wavyLine, colorHex: "#FF9500", width: 2.8),
+            DockToolSlot(kind: .doubleWavyLine, colorHex: "#FF2D55", width: 2.4),
+            DockToolSlot(kind: .vanishLaser, colorHex: "#FF3B30", width: 6.0),
+            DockToolSlot(kind: .revealer, colorHex: "#3A86FF", width: 24.0, opacity: 0.92),
+            DockToolSlot(kind: .vectorEraser, colorHex: "#1C1C1E", width: 12.0),
+            DockToolSlot(kind: .pixelEraser, colorHex: "#1C1C1E", width: 16.0),
+            DockToolSlot(kind: .lasso, colorHex: "#007AFF", width: 2.0)
+        ]
+    }
+}
+
+struct ToolDockState: Codable, Equatable {
+    var slots: [DockToolSlot]
+    var selectedSlotID: UUID
+    var autoShapeEnabled: Bool
+    var returnToPenAfterEraser: Bool
+    var vanishDuration: Double
+    var useSystemToolPicker: Bool
+
+    init(
+        slots: [DockToolSlot] = DockToolSlot.defaultSlots(),
+        selectedSlotID: UUID? = nil,
+        autoShapeEnabled: Bool = true,
+        returnToPenAfterEraser: Bool = true,
+        vanishDuration: Double = 2.0,
+        useSystemToolPicker: Bool = false
+    ) {
+        self.slots = slots
+        self.selectedSlotID = selectedSlotID ?? (slots.first?.id ?? UUID())
+        self.autoShapeEnabled = autoShapeEnabled
+        self.returnToPenAfterEraser = returnToPenAfterEraser
+        self.vanishDuration = vanishDuration
+        self.useSystemToolPicker = useSystemToolPicker
+    }
+
+    var selectedSlot: DockToolSlot {
+        slots.first(where: { $0.id == selectedSlotID }) ?? slots[0]
     }
 }
 
@@ -234,6 +538,12 @@ struct NotePage: Codable, Identifiable, Hashable {
     var drawingFilename: String
     var textBoxes: [TextBoxAnnotation]
     var images: [ImageAnnotation]
+    var customStrokes: [CustomStrokeAnnotation]
+    var revealers: [RevealerAnnotation]
+
+    enum CodingKeys: String, CodingKey {
+        case id, kind, width, height, drawingFilename, textBoxes, images, customStrokes, revealers
+    }
 
     init(
         id: UUID = UUID(),
@@ -242,7 +552,9 @@ struct NotePage: Codable, Identifiable, Hashable {
         height: CGFloat,
         drawingFilename: String? = nil,
         textBoxes: [TextBoxAnnotation] = [],
-        images: [ImageAnnotation] = []
+        images: [ImageAnnotation] = [],
+        customStrokes: [CustomStrokeAnnotation] = [],
+        revealers: [RevealerAnnotation] = []
     ) {
         self.id = id
         self.kind = kind
@@ -251,6 +563,21 @@ struct NotePage: Codable, Identifiable, Hashable {
         self.drawingFilename = drawingFilename ?? "drawing_\(id.uuidString).pkdrawing"
         self.textBoxes = textBoxes
         self.images = images
+        self.customStrokes = customStrokes
+        self.revealers = revealers
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = try container.decode(UUID.self, forKey: .id)
+        kind = try container.decode(PageKind.self, forKey: .kind)
+        width = try container.decode(CGFloat.self, forKey: .width)
+        height = try container.decode(CGFloat.self, forKey: .height)
+        drawingFilename = try container.decode(String.self, forKey: .drawingFilename)
+        textBoxes = try container.decodeIfPresent([TextBoxAnnotation].self, forKey: .textBoxes) ?? []
+        images = try container.decodeIfPresent([ImageAnnotation].self, forKey: .images) ?? []
+        customStrokes = try container.decodeIfPresent([CustomStrokeAnnotation].self, forKey: .customStrokes) ?? []
+        revealers = try container.decodeIfPresent([RevealerAnnotation].self, forKey: .revealers) ?? []
     }
 
     var size: CGSize {

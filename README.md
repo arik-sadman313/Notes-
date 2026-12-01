@@ -5,7 +5,10 @@ A minimal, distraction-free iPadOS & iOS note-taking and PDF markup app built pu
 ## Features
 
 - **Library & Organization**: Folders (create, rename, delete), Favorites, PDF filter, search, sort (Last Modified, Date Created, Title), duplicate, and rename.
-- **Note Taking (`PencilKit`)**: Full Apple `PKToolPicker` (pen, highlighter, eraser, lasso select, ruler, color wheel, stroke width), undo/redo, and Apple Pencil-only vs. finger-drawing toggle.
+- **Note Taking & Custom Pens (`PencilKit` + Custom Vector Ink)**:
+  - Floating tool dock with **Pen, Fountain Pen, Monoline, Pencil, Watercolor, Crayon, Highlighter, Stroke/Pixel Erasers, Lasso, and Ruler** (plus option to switch to Apple's system `PKToolPicker`).
+  - Specialty pens: **Single Line, Dotted/Dashed, Double Line, Triple Line, Wavy, Double Wavy**, **Vanish/Laser Pointer** (configurable fade delay), and **Revealer Study Tape** (tap to hide/reveal).
+  - **Auto-Shape Hold-to-Snap** (hold at the end of a stroke to snap into a straight line, circle, oval, or rectangle) and **Return to Pen After Eraser**.
 - **PDF Markup (`PDFKit` + `CATiledLayer`)**: Import PDFs from Files or via "Open in Notes-", render vector pages crisply at any zoom level, annotate directly with PencilKit/text/images, insert blank/templated note pages inside PDFs, reorder/duplicate/delete pages, and export flattened annotated PDFs.
 - **Paper Templates**: Blank, Lined, Grid, Dotted, and Cornell in White, Cream, and Dark paper themes (Portrait & Landscape).
 - **Text Boxes & Images**: Tap-to-place draggable/resizable text boxes and photo insertion from your photo library.
