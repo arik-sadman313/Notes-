@@ -2,201 +2,238 @@ import SwiftUI
 
 struct MindMapEditorView: View {
     let noteID: UUID
+
     @EnvironmentObject private var store: LibraryStore
-    @Environment(\.dismiss) private var dismiss
 
-    @State private var rootNode: MindMapNode = MindMapNode.starter(title: "Main Topic")
+    @State private var root = MindMapNode.starter(title: "Main Topic")
     @State private var selectedNodeID: UUID?
-    @State private var scale: CGFloat = 1.0
-    @State private var panOffset: CGSize = .zero
-    @State private var lastPanOffset: CGSize = .zero
+    @State private var canvasScale: CGFloat = 1.0
+    @State private var lastScale: CGFloat = 1.0
+    @State private var editingText = ""
+    @State private var showingRenameAlert = false
+    @State private var exportedPDFURL: URL?
+    @State private var showingShareSheet = false
 
-    @State private var editingNodeID: UUID?
-    @State private var editTopicText: String = ""
-
-    private let branchColors = ["#007AFF", "#34C759", "#FF9500", "#AF52DE", "#FF2D55", "#1C1C1E"]
+    private let colorChoices: [(name: String, hex: String)] = [
+        ("Blue", "#007AFF"),
+        ("Green", "#34C759"),
+        ("Orange", "#FF9500"),
+        ("Purple", "#AF52DE"),
+        ("Pink", "#FF2D55"),
+        ("Black", "#1C1C1E")
+    ]
 
     private var note: NoteMetadata? {
         store.metadata(for: noteID)
     }
 
     var body: some View {
-        let layout = computeLayout(root: rootNode)
+        let layout = computeLayout(root: root)
 
-        ZStack(alignment: .bottom) {
-            Color(.secondarySystemBackground)
-                .ignoresSafeArea()
+        VStack(spacing: 0) {
+            // Selected Node Inspector Bar
+            HStack(spacing: 12) {
+                Button {
+                    if let targetID = selectedNodeID ?? root.id as UUID? {
+                        addChild(to: targetID)
+                    }
+                } label: {
+                    Label("Add Branch", systemImage: "plus.circle.fill")
+                        .font(.subheadline.weight(.medium))
+                }
+                .buttonStyle(.borderedProminent)
+                .controlSize(.small)
 
-            GeometryReader { geo in
-                ZStack {
-                    Canvas { context, size in
-                        let origin = CGPoint(
-                            x: size.width * 0.25 + panOffset.width,
-                            y: size.height * 0.5 + panOffset.height
-                        )
+                Button {
+                    if let targetID = selectedNodeID, targetID != root.id {
+                        addSibling(to: targetID)
+                    }
+                } label: {
+                    Label("Sibling", systemImage: "arrow.turn.down.right")
+                        .font(.subheadline)
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .disabled(selectedNodeID == nil || selectedNodeID == root.id)
+
+                Button {
+                    if let id = selectedNodeID ?? root.id as UUID?,
+                       let node = findNode(id: id, in: root) {
+                        editingText = node.topic
+                        showingRenameAlert = true
+                    }
+                } label: {
+                    Label("Edit Text", systemImage: "pencil")
+                        .font(.subheadline)
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+
+                Menu {
+                    ForEach(colorChoices, id: \.hex) { choice in
+                        Button {
+                            if let id = selectedNodeID ?? root.id as UUID? {
+                                setColor(choice.hex, for: id)
+                            }
+                        } label: {
+                            Label {
+                                Text(choice.name)
+                            } icon: {
+                                Image(systemName: "circle.fill")
+                                    .foregroundStyle(Color(UIColor(hex: choice.hex)))
+                            }
+                        }
+                    }
+                } label: {
+                    Label("Color", systemImage: "paintpalette")
+                        .font(.subheadline)
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+
+                if let id = selectedNodeID, id != root.id {
+                    Button(role: .destructive) {
+                        deleteNode(id: id)
+                    } label: {
+                        Image(systemName: "trash")
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                }
+
+                Spacer()
+
+                HStack(spacing: 6) {
+                    Button {
+                        withAnimation {
+                            canvasScale = max(0.45, canvasScale - 0.15)
+                            lastScale = canvasScale
+                        }
+                    } label: {
+                        Image(systemName: "minus.magnifyingglass")
+                    }
+
+                    Button {
+                        withAnimation {
+                            canvasScale = 1.0
+                            lastScale = 1.0
+                        }
+                    } label: {
+                        Text("\(Int(round(canvasScale * 100)))%")
+                            .font(.caption.monospacedDigit())
+                    }
+                    .buttonStyle(.plain)
+
+                    Button {
+                        withAnimation {
+                            canvasScale = min(2.5, canvasScale + 0.15)
+                            lastScale = canvasScale
+                        }
+                    } label: {
+                        Image(systemName: "plus.magnifyingglass")
+                    }
+                }
+                .padding(.horizontal, 8)
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 8)
+            .background(.ultraThinMaterial)
+
+            Divider()
+
+            ScrollView([.horizontal, .vertical]) {
+                let width = max(920, (layout.items.map { $0.position.x }.max() ?? 600) + 260)
+                let height = max(680, (layout.items.map { $0.position.y }.max() ?? 500) + 180)
+
+                ZStack(alignment: .topLeading) {
+                    Color(.systemGroupedBackground)
+                        .frame(width: width, height: height)
+
+                    Canvas { ctx, _ in
                         for edge in layout.edges {
-                            let p1 = CGPoint(x: origin.x + edge.from.x * scale, y: origin.y + edge.from.y * scale)
-                            let p2 = CGPoint(x: origin.x + edge.to.x * scale, y: origin.y + edge.to.y * scale)
-                            let midX = (p1.x + p2.x) * 0.5
                             var path = Path()
-                            path.move(to: p1)
+                            let midX = (edge.from.x + edge.to.x) * 0.5
+                            path.move(to: edge.from)
                             path.addCurve(
-                                to: p2,
-                                control1: CGPoint(x: midX, y: p1.y),
-                                control2: CGPoint(x: midX, y: p2.y)
+                                to: edge.to,
+                                control1: CGPoint(x: midX, y: edge.from.y),
+                                control2: CGPoint(x: midX, y: edge.to.y)
                             )
-                            context.stroke(
+                            ctx.stroke(
                                 path,
-                                with: .color(Color(UIColor(hex: edge.colorHex)).opacity(0.8)),
-                                lineWidth: max(1.5, 2.5 * scale)
+                                with: .color(Color(UIColor(hex: edge.colorHex)).opacity(0.6)),
+                                style: StrokeStyle(lineWidth: 2.5, lineCap: .round)
                             )
                         }
                     }
+                    .frame(width: width, height: height)
 
                     ForEach(layout.items) { item in
-                        let origin = CGPoint(
-                            x: geo.size.width * 0.25 + panOffset.width,
-                            y: geo.size.height * 0.5 + panOffset.height
-                        )
                         MindMapNodeChip(
-                            item: item,
+                            node: item.node,
+                            isRoot: item.depth == 0,
                             isSelected: selectedNodeID == item.node.id,
-                            scale: scale,
-                            onTap: {
-                                if selectedNodeID == item.node.id {
-                                    editingNodeID = item.node.id
-                                    editTopicText = item.node.topic
-                                } else {
-                                    selectedNodeID = item.node.id
-                                }
+                            onSelect: { selectedNodeID = item.node.id },
+                            onEdit: {
+                                selectedNodeID = item.node.id
+                                editingText = item.node.topic
+                                showingRenameAlert = true
                             },
                             onToggleCollapse: {
                                 toggleCollapse(nodeID: item.node.id)
                             }
                         )
-                        .position(
-                            x: origin.x + item.position.x * scale,
-                            y: origin.y + item.position.y * scale
-                        )
+                        .position(item.position)
                     }
                 }
-                .contentShape(Rectangle())
-                .gesture(
-                    DragGesture()
-                        .onChanged { value in
-                            panOffset = CGSize(
-                                width: lastPanOffset.width + value.translation.width,
-                                height: lastPanOffset.height + value.translation.height
-                            )
-                        }
-                        .onEnded { _ in
-                            lastPanOffset = panOffset
-                        }
-                )
+                .scaleEffect(canvasScale, anchor: .topLeading)
+                .frame(width: width * canvasScale, height: height * canvasScale)
                 .gesture(
                     MagnificationGesture()
-                        .onChanged { val in
-                            scale = min(2.2, max(0.4, val))
+                        .onChanged { value in
+                            canvasScale = min(2.5, max(0.45, lastScale * value))
+                        }
+                        .onEnded { _ in
+                            lastScale = canvasScale
                         }
                 )
             }
-
-            // Bottom Mind Map Toolbar
-            HStack(spacing: 14) {
-                Button {
-                    addChild(to: selectedNodeID ?? rootNode.id)
-                } label: {
-                    Label("Child", systemImage: "plus.circle.fill")
-                }
-
-                Button {
-                    addSibling(to: selectedNodeID ?? rootNode.id)
-                } label: {
-                    Label("Sibling", systemImage: "arrow.branch")
-                }
-                .disabled((selectedNodeID ?? rootNode.id) == rootNode.id)
-
-                Button {
-                    if let id = selectedNodeID, let node = findNode(id: id, in: rootNode) {
-                        editingNodeID = id
-                        editTopicText = node.topic
-                    }
-                } label: {
-                    Label("Edit", systemImage: "pencil")
-                }
-                .disabled(selectedNodeID == nil)
-
-                Menu {
-                    ForEach(branchColors, id: \.self) { hex in
-                        Button {
-                            if let id = selectedNodeID {
-                                setColor(hex, for: id)
-                            }
-                        } label: {
-                            Label(hex, systemImage: "circle.fill")
-                        }
-                    }
-                } label: {
-                    Label("Color", systemImage: "paintpalette")
-                }
-                .disabled(selectedNodeID == nil)
-
-                Button(role: .destructive) {
-                    if let id = selectedNodeID, id != rootNode.id {
-                        deleteNode(id: id)
-                        selectedNodeID = rootNode.id
-                    }
-                } label: {
-                    Label("Delete", systemImage: "trash")
-                }
-                .disabled(selectedNodeID == nil || selectedNodeID == rootNode.id)
-            }
-            .font(.subheadline.weight(.medium))
-            .padding(.horizontal, 16)
-            .padding(.vertical, 10)
-            .background(.ultraThickMaterial, in: Capsule())
-            .shadow(color: .black.opacity(0.14), radius: 10, y: 4)
-            .padding(.bottom, 16)
         }
-        .navigationBarBackButtonHidden(true)
         .navigationTitle(note?.title ?? "Mind Map")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
-            ToolbarItem(placement: .topBarLeading) {
-                Button {
-                    dismiss()
-                } label: {
-                    Label("Library", systemImage: "chevron.left")
-                }
-            }
             ToolbarItem(placement: .topBarTrailing) {
                 Button {
-                    withAnimation {
-                        panOffset = .zero
-                        lastPanOffset = .zero
-                        scale = 1.0
+                    if let url = PDFExporter.exportMindMapPDF(
+                        title: note?.title ?? "Mind Map",
+                        root: root
+                    ) {
+                        exportedPDFURL = url
+                        showingShareSheet = true
                     }
                 } label: {
-                    Label("Center", systemImage: "scope")
+                    Image(systemName: "square.and.arrow.up")
                 }
+                .help("Export Mind Map PDF")
             }
         }
         .onAppear {
-            rootNode = store.loadMindMap(for: noteID)
-            selectedNodeID = rootNode.id
+            root = store.loadMindMap(for: noteID)
+            selectedNodeID = root.id
         }
-        .alert("Edit Node", isPresented: Binding(
-            get: { editingNodeID != nil },
-            set: { if !$0 { editingNodeID = nil } }
-        )) {
-            TextField("Topic", text: $editTopicText)
-            Button("Cancel", role: .cancel) { editingNodeID = nil }
-            Button("Save") {
-                if let id = editingNodeID {
-                    updateTopic(editTopicText, for: id)
-                }
-                editingNodeID = nil
+        .sheet(isPresented: $showingShareSheet) {
+            if let exportedPDFURL {
+                ActivityShareSheet(items: [exportedPDFURL])
             }
+        }
+        .alert("Edit Node", isPresented: $showingRenameAlert) {
+            TextField("Topic", text: $editingText)
+            Button("Save") {
+                if let targetID = selectedNodeID ?? root.id as UUID? {
+                    updateTopic(editingText, for: targetID)
+                }
+            }
+            Button("Cancel", role: .cancel) {}
         }
     }
 
@@ -205,8 +242,8 @@ struct MindMapEditorView: View {
     private struct PositionedNode: Identifiable {
         var id: UUID { node.id }
         let node: MindMapNode
+        let depth: Int
         let position: CGPoint
-        let isRoot: Bool
     }
 
     private struct Edge {
@@ -218,8 +255,8 @@ struct MindMapEditorView: View {
     private func computeLayout(root: MindMapNode) -> (items: [PositionedNode], edges: [Edge]) {
         var items: [PositionedNode] = []
         var edges: [Edge] = []
-        let levelSpacing: CGFloat = 210
-        let leafSpacing: CGFloat = 68
+        let rowHeight: CGFloat = 78
+        let colSpacing: CGFloat = 230
 
         func leafCount(_ node: MindMapNode) -> Int {
             if node.isCollapsed || node.children.isEmpty { return 1 }
@@ -227,26 +264,27 @@ struct MindMapEditorView: View {
         }
 
         func place(_ node: MindMapNode, depth: Int, yStart: CGFloat, parentPoint: CGPoint?) {
-            let leaves = leafCount(node)
-            let span = CGFloat(leaves) * leafSpacing
-            let yCenter = yStart + span * 0.5 - leafSpacing * 0.5
-            let pos = CGPoint(x: CGFloat(depth) * levelSpacing, y: yCenter)
-            items.append(PositionedNode(node: node, position: pos, isRoot: depth == 0))
+            let count = CGFloat(leafCount(node))
+            let myY = yStart + (count * rowHeight) * 0.5
+            let myX: CGFloat = 140 + CGFloat(depth) * colSpacing
+            let pos = CGPoint(x: myX, y: myY)
+
+            items.append(PositionedNode(node: node, depth: depth, position: pos))
             if let parentPoint {
                 edges.append(Edge(from: parentPoint, to: pos, colorHex: node.colorHex))
             }
+
             if !node.isCollapsed {
                 var childY = yStart
                 for child in node.children {
-                    let childSpan = CGFloat(leafCount(child)) * leafSpacing
+                    let cCount = CGFloat(leafCount(child))
                     place(child, depth: depth + 1, yStart: childY, parentPoint: pos)
-                    childY += childSpan
+                    childY += cCount * rowHeight
                 }
             }
         }
 
-        let totalHeight = CGFloat(leafCount(root)) * leafSpacing
-        place(root, depth: 0, yStart: -totalHeight * 0.5 + leafSpacing * 0.5, parentPoint: nil)
+        place(root, depth: 0, yStart: 80, parentPoint: nil)
         return (items, edges)
     }
 
@@ -255,11 +293,12 @@ struct MindMapEditorView: View {
     private func findNode(id: UUID, in node: MindMapNode) -> MindMapNode? {
         if node.id == id { return node }
         for child in node.children {
-            if let found = findNode(id: id, in: child) { return found }
+            if let match = findNode(id: id, in: child) { return match }
         }
         return nil
     }
 
+    @discardableResult
     private func mutateNode(id: UUID, in node: inout MindMapNode, transform: (inout MindMapNode) -> Void) -> Bool {
         if node.id == id {
             transform(&node)
@@ -274,18 +313,18 @@ struct MindMapEditorView: View {
     }
 
     private func addChild(to parentID: UUID) {
-        let newChild = MindMapNode(topic: "New Idea", colorHex: branchColors.randomElement() ?? "#007AFF")
-        _ = mutateNode(id: parentID, in: &rootNode) { parent in
+        let newNode = MindMapNode(topic: "New Idea", colorHex: "#007AFF")
+        mutateNode(id: parentID, in: &root) { parent in
             parent.isCollapsed = false
-            parent.children.append(newChild)
+            parent.children.append(newNode)
         }
-        selectedNodeID = newChild.id
-        store.saveMindMap(rootNode, for: noteID)
+        selectedNodeID = newNode.id
+        store.saveMindMap(root, for: noteID)
     }
 
     private func addSibling(to targetID: UUID) {
-        guard targetID != rootNode.id else { return }
-        let newNode = MindMapNode(topic: "Sibling Idea", colorHex: branchColors.randomElement() ?? "#007AFF")
+        let newNode = MindMapNode(topic: "Sibling Idea", colorHex: "#34C759")
+
         func insertSibling(in parent: inout MindMapNode) -> Bool {
             if let idx = parent.children.firstIndex(where: { $0.id == targetID }) {
                 parent.children.insert(newNode, at: idx + 1)
@@ -296,26 +335,28 @@ struct MindMapEditorView: View {
             }
             return false
         }
-        _ = insertSibling(in: &rootNode)
-        selectedNodeID = newNode.id
-        store.saveMindMap(rootNode, for: noteID)
+
+        if insertSibling(in: &root) {
+            selectedNodeID = newNode.id
+            store.saveMindMap(root, for: noteID)
+        }
     }
 
     private func updateTopic(_ topic: String, for id: UUID) {
         let trimmed = topic.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
-        _ = mutateNode(id: id, in: &rootNode) { $0.topic = trimmed }
-        store.saveMindMap(rootNode, for: noteID)
+        mutateNode(id: id, in: &root) { $0.topic = trimmed }
+        store.saveMindMap(root, for: noteID)
     }
 
     private func setColor(_ hex: String, for id: UUID) {
-        _ = mutateNode(id: id, in: &rootNode) { $0.colorHex = hex }
-        store.saveMindMap(rootNode, for: noteID)
+        mutateNode(id: id, in: &root) { $0.colorHex = hex }
+        store.saveMindMap(root, for: noteID)
     }
 
     private func toggleCollapse(nodeID: UUID) {
-        _ = mutateNode(id: nodeID, in: &rootNode) { $0.isCollapsed.toggle() }
-        store.saveMindMap(rootNode, for: noteID)
+        mutateNode(id: nodeID, in: &root) { $0.isCollapsed.toggle() }
+        store.saveMindMap(root, for: noteID)
     }
 
     private func deleteNode(id: UUID) {
@@ -325,48 +366,53 @@ struct MindMapEditorView: View {
                 remove(in: &parent.children[i])
             }
         }
-        remove(in: &rootNode)
-        store.saveMindMap(rootNode, for: noteID)
+        remove(in: &root)
+        selectedNodeID = root.id
+        store.saveMindMap(root, for: noteID)
     }
 
+    // MARK: - Chip UI
+
     private struct MindMapNodeChip: View {
-        let item: PositionedNode
+        let node: MindMapNode
+        let isRoot: Bool
         let isSelected: Bool
-        let scale: CGFloat
-        let onTap: () -> Void
+        let onSelect: () -> Void
+        let onEdit: () -> Void
         let onToggleCollapse: () -> Void
 
         var body: some View {
-            HStack(spacing: 6) {
-                Text(item.node.topic)
-                    .font(.system(size: (item.isRoot ? 16 : 14) * max(0.75, min(1.3, scale)), weight: item.isRoot ? .bold : .medium))
-                    .foregroundStyle(item.isRoot ? .white : .primary)
+            HStack(spacing: 8) {
+                Text(node.topic)
+                    .font(isRoot ? .headline : .subheadline.weight(.medium))
+                    .foregroundStyle(isRoot ? Color.white : Color.primary)
                     .lineLimit(2)
 
-                if !item.node.children.isEmpty {
+                if !node.children.isEmpty {
                     Button(action: onToggleCollapse) {
-                        Image(systemName: item.node.isCollapsed ? "plus.circle.fill" : "minus.circle")
+                        Image(systemName: node.isCollapsed ? "chevron.right.circle.fill" : "chevron.down.circle")
                             .font(.caption)
-                            .foregroundStyle(item.isRoot ? .white.opacity(0.9) : Color(UIColor(hex: item.node.colorHex)))
+                            .foregroundStyle(isRoot ? Color.white.opacity(0.85) : Color(UIColor(hex: node.colorHex)))
                     }
                     .buttonStyle(.plain)
                 }
             }
-            .padding(.horizontal, 14)
-            .padding(.vertical, 8)
+            .padding(.horizontal, isRoot ? 18 : 14)
+            .padding(.vertical, isRoot ? 12 : 9)
             .background(
-                RoundedRectangle(cornerRadius: 12, style: .continuous)
-                    .fill(item.isRoot ? Color(UIColor(hex: item.node.colorHex)) : Color(.systemBackground))
+                RoundedRectangle(cornerRadius: 12)
+                    .fill(isRoot ? Color(UIColor(hex: node.colorHex)) : Color(.secondarySystemGroupedBackground))
             )
             .overlay(
-                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                RoundedRectangle(cornerRadius: 12)
                     .stroke(
-                        isSelected ? Color.accentColor : Color(UIColor(hex: item.node.colorHex)),
+                        isSelected ? Color.accentColor : Color(UIColor(hex: node.colorHex)).opacity(0.7),
                         lineWidth: isSelected ? 2.5 : 1.5
                     )
             )
-            .shadow(color: .black.opacity(0.08), radius: 4, y: 2)
-            .onTapGesture(perform: onTap)
+            .shadow(color: .black.opacity(0.08), radius: 5, y: 2)
+            .onTapGesture(count: 2, perform: onEdit)
+            .onTapGesture(perform: onSelect)
         }
     }
 }

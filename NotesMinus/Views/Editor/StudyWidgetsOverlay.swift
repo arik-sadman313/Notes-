@@ -444,3 +444,44 @@ struct AudioBarOverlayView: View {
         return String(format: "%02d:%02d", s / 60, s % 60)
     }
 }
+
+struct DraggableStudyWidget<Content: View>: View {
+    @ViewBuilder let content: () -> Content
+
+    @State private var offset: CGSize = .zero
+    @GestureState private var dragDelta: CGSize = .zero
+
+    var body: some View {
+        VStack(spacing: 0) {
+            ZStack {
+                Color.clear
+                    .frame(height: 18)
+                    .contentShape(Rectangle())
+                Capsule()
+                    .fill(Color.secondary.opacity(0.45))
+                    .frame(width: 42, height: 4)
+            }
+            .gesture(
+                DragGesture()
+                    .updating($dragDelta) { value, state, _ in
+                        state = value.translation
+                    }
+                    .onEnded { value in
+                        offset.width += value.translation.width
+                        offset.height += value.translation.height
+                    }
+            )
+            .onTapGesture(count: 2) {
+                withAnimation(.spring(response: 0.25)) {
+                    offset = .zero
+                }
+            }
+
+            content()
+        }
+        .offset(
+            x: offset.width + dragDelta.width,
+            y: offset.height + dragDelta.height
+        )
+    }
+}

@@ -1,6 +1,5 @@
 import SwiftUI
 import UIKit
-import PDFKit
 import PencilKit
 
 // MARK: - SwiftUI Bridge
@@ -11,131 +10,192 @@ struct NotebookCanvasView: UIViewControllerRepresentable {
     @Binding var activePageIndex: Int
     @Binding var toolMode: EditorToolMode
     @Binding var allowsFingerDrawing: Bool
-    @Binding var isToolPickerVisible: Bool
     @Binding var dockState: ToolDockState
+    @Binding var isToolPickerVisible: Bool
     @Binding var isRulerActive: Bool
     @Binding var canUndo: Bool
     @Binding var canRedo: Bool
     @Binding var scrollToPageIndex: Int?
-
+    var scrollDirection: ScrollDirectionMode = .vertical
+    var isBottomDockVisible: Bool = true
     let store: LibraryStore
     let commandProxy: CanvasCommandProxy
-    let onRequestReturnToPen: () -> Void
+    var onRequestReturnToPen: () -> Void
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator(self)
+    }
 
     func makeUIViewController(context: Context) -> NotebookCanvasViewController {
-        let controller = NotebookCanvasViewController(noteID: noteID, store: store)
+        let controller = NotebookCanvasViewController(
+            noteID: noteID,
+            pages: pages,
+            store: store,
+            dockState: dockState,
+            scrollDirection: scrollDirection,
+            isBottomDockVisible: isBottomDockVisible
+        )
         controller.delegate = context.coordinator
         commandProxy.controller = controller
         return controller
     }
 
     func updateUIViewController(_ uiViewController: NotebookCanvasViewController, context: Context) {
+        context.coordinator.parent = self
         commandProxy.controller = uiViewController
-        uiViewController.sync(
+        uiViewController.update(
             pages: pages,
             toolMode: toolMode,
             allowsFingerDrawing: allowsFingerDrawing,
-            isToolPickerVisible: isToolPickerVisible,
             dockState: dockState,
-            isRulerActive: isRulerActive
+            isToolPickerVisible: isToolPickerVisible,
+            isRulerActive: isRulerActive,
+            scrollDirection: scrollDirection,
+            isBottomDockVisible: isBottomDockVisible
         )
         if let target = scrollToPageIndex {
-            uiViewController.scrollToPage(at: target)
             DispatchQueue.main.async {
-                scrollToPageIndex = nil
+                uiViewController.scrollToPage(index: target, animated: true)
+                self.scrollToPageIndex = nil
             }
         }
     }
 
-    func makeCoordinator() -> Coordinator {
-        Coordinator(parent: self)
-    }
-
-    @MainActor
-    final class Coordinator: NotebookCanvasViewControllerDelegate {
+    final class Coordinator: NSObject, NotebookCanvasViewControllerDelegate {
         var parent: NotebookCanvasView
 
-        nonisolated init(parent: NotebookCanvasView) {
+        nonisolated init(_ parent: NotebookCanvasView) {
             self.parent = parent
         }
 
-        func canvasController(_ controller: NotebookCanvasViewController, didUpdateActivePageIndex index: Int) {
-            if parent.activePageIndex != index {
-                parent.activePageIndex = index
+        func canvasController(_ controller: NotebookCanvasViewController, didUpdatePages pages: [NotePage]) {
+            DispatchQueue.main.async {
+                self.parent.pages = pages
             }
         }
 
-        func canvasController(_ controller: NotebookCanvasViewController, didUpdatePageAnnotations page: NotePage) {
-            if let idx = parent.pages.firstIndex(where: { $0.id == page.id }) {
-                parent.pages[idx] = page
-                parent.store.savePages(parent.pages, for: parent.noteID)
+        func canvasController(_ controller: NotebookCanvasViewController, didChangeActivePage index: Int) {
+            DispatchQueue.main.async {
+                if self.parent.activePageIndex != index {
+                    self.parent.activePageIndex = index
+                }
             }
         }
 
         func canvasController(_ controller: NotebookCanvasViewController, didUpdateUndoState canUndo: Bool, canRedo: Bool) {
-            if parent.canUndo != canUndo { parent.canUndo = canUndo }
-            if parent.canRedo != canRedo { parent.canRedo = canRedo }
+            DispatchQueue.main.async {
+                self.parent.canUndo = canUndo
+                self.parent.canRedo = canRedo
+            }
         }
 
         func canvasControllerDidRequestReturnToPen(_ controller: NotebookCanvasViewController) {
-            parent.onRequestReturnToPen()
+            DispatchQueue.main.async {
+                self.parent.onRequestReturnToPen()
+            }
+        }
+
+        func canvasControllerDidToggleEraserByPencilDoubleTap(_ controller: NotebookCanvasViewController) {
+            DispatchQueue.main.async {
+                if self.parent.dockState.selectedSlot.kind.isEraser {
+                    self.parent.onRequestReturnToPen()
+                } else if let eraserSlot = self.parent.dockState.slots.first(where: { $0.kind == .vectorEraser || $0.kind == .pixelEraser }) {
+                    self.parent.dockState.selectedSlotID = eraserSlot.id
+                }
+            }
         }
     }
 }
 
 @MainActor
-final class CanvasCommandProxy {
+final class CanvasCommandProxy: ObservableObject {
     weak var controller: NotebookCanvasViewController?
 
-    func undo() { controller?.undoActivePage() }
-    func redo() { controller?.redoActivePage() }
+    func undo() {
+        controller?.performUndo()
+    }
+
+    func redo() {
+        controller?.performRedo()
+    }
+
     func insertImage(filename: String, imageSize: CGSize) {
         controller?.insertImageOnActivePage(filename: filename, imageSize: imageSize)
     }
-}
 
-// MARK: - Delegate
+    func fitToWidth() {
+        controller?.zoomToFitWidth(animated: true)
+    }
+
+    func clearActivePage() {
+        controller?.clearActivePage()
+    }
+}
 
 @MainActor
 protocol NotebookCanvasViewControllerDelegate: AnyObject {
-    func canvasController(_ controller: NotebookCanvasViewController, didUpdateActivePageIndex index: Int)
-    func canvasController(_ controller: NotebookCanvasViewController, didUpdatePageAnnotations page: NotePage)
+    func canvasController(_ controller: NotebookCanvasViewController, didUpdatePages pages: [NotePage])
+    func canvasController(_ controller: NotebookCanvasViewController, didChangeActivePage index: Int)
     func canvasController(_ controller: NotebookCanvasViewController, didUpdateUndoState canUndo: Bool, canRedo: Bool)
     func canvasControllerDidRequestReturnToPen(_ controller: NotebookCanvasViewController)
+    func canvasControllerDidToggleEraserByPencilDoubleTap(_ controller: NotebookCanvasViewController)
 }
 
-// MARK: - UIKit Multi-Page Zoomable ScrollView Controller
+// MARK: - View Controller
 
-@MainActor
-final class NotebookCanvasViewController: UIViewController, UIScrollViewDelegate {
-    let noteID: UUID
-    let store: LibraryStore
+final class NotebookCanvasViewController: UIViewController, UIScrollViewDelegate, UIPencilInteractionDelegate {
     weak var delegate: NotebookCanvasViewControllerDelegate?
+
+    private let noteID: UUID
+    private let store: LibraryStore
 
     private let scrollView = UIScrollView()
     private let contentView = UIView()
-    private let toolPicker = PKToolPicker()
+    private var toolPicker: PKToolPicker?
 
-    private var pages: [NotePage] = []
-    private var pageViews: [UUID: PageContainerView] = [:]
-    private var orderedPageIDs: [UUID] = []
-    private var pdfCache: [String: PDFDocument] = [:]
+    private var pages: [NotePage]
+    private var pageFrames: [CGRect] = []
+    private var mountedPages: [UUID: PageContainerView] = [:]
 
-    private var activePageID: UUID?
+    private var dockState: ToolDockState
     private var toolMode: EditorToolMode = .draw
     private var allowsFingerDrawing: Bool = false
     private var isToolPickerVisible: Bool = true
-    private var dockState: ToolDockState = ToolDockState()
     private var isRulerActive: Bool = false
-    private var didSetInitialZoom = false
-    private var lastLayoutWidth: CGFloat = 0
+    private var scrollDirection: ScrollDirectionMode = .vertical
+    private var isBottomDockVisible: Bool = true
+    private var activePageIndex: Int = 0
+    private var hasAppliedInitialZoom = false
 
-    private let pageGap: CGFloat = 24
-    private let edgePadding: CGFloat = 24
+    private var pendingDrawings: [UUID: (NotePage, PKDrawing)] = [:]
+    private var drawingSaveWorkItems: [UUID: DispatchWorkItem] = [:]
+    private var recentlyBroadcastedDrawingPageIDs: Set<UUID> = []
+    private var recentlyBroadcastedPagesNote = false
 
-    init(noteID: UUID, store: LibraryStore) {
+    private var globalUndoPageIDs: [UUID] = []
+    private var globalRedoPageIDs: [UUID] = []
+
+    private var pagesObserver: NSObjectProtocol?
+    private var drawingObserver: NSObjectProtocol?
+
+    private let pageSpacing: CGFloat = 24
+    private let horizontalPadding: CGFloat = 24
+    private let verticalPadding: CGFloat = 24
+
+    init(
+        noteID: UUID,
+        pages: [NotePage],
+        store: LibraryStore,
+        dockState: ToolDockState,
+        scrollDirection: ScrollDirectionMode,
+        isBottomDockVisible: Bool
+    ) {
         self.noteID = noteID
+        self.pages = pages
         self.store = store
+        self.dockState = dockState
+        self.scrollDirection = scrollDirection
+        self.isBottomDockVisible = isBottomDockVisible
         super.init(nibName: nil, bundle: nil)
     }
 
@@ -143,9 +203,14 @@ final class NotebookCanvasViewController: UIViewController, UIScrollViewDelegate
         fatalError("init(coder:) has not been implemented")
     }
 
+    deinit {
+        if let pagesObserver { NotificationCenter.default.removeObserver(pagesObserver) }
+        if let drawingObserver { NotificationCenter.default.removeObserver(drawingObserver) }
+    }
+
     override func viewDidLoad() {
         super.viewDidLoad()
-        view.backgroundColor = .secondarySystemBackground
+        view.backgroundColor = UIColor.systemGroupedBackground
 
         scrollView.frame = view.bounds
         scrollView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
@@ -153,258 +218,487 @@ final class NotebookCanvasViewController: UIViewController, UIScrollViewDelegate
         scrollView.minimumZoomScale = 0.35
         scrollView.maximumZoomScale = 4.0
         scrollView.bouncesZoom = true
-        scrollView.alwaysBounceVertical = true
+        scrollView.delaysContentTouches = false
+        scrollView.canCancelContentTouches = true
         scrollView.keyboardDismissMode = .interactive
         view.addSubview(scrollView)
 
-        contentView.backgroundColor = .clear
         scrollView.addSubview(contentView)
+
+        let pencilInteraction = UIPencilInteraction()
+        pencilInteraction.delegate = self
+        view.addInteraction(pencilInteraction)
+
+        setupSyncObservers()
+        recalculateLayout(forceRemount: true)
     }
 
-    override func viewDidLayoutSubviews() {
-        super.viewDidLayoutSubviews()
-        let width = view.bounds.width
-        if width > 0, (!didSetInitialZoom || abs(width - lastLayoutWidth) > 20) {
-            lastLayoutWidth = width
-            fitPagesToWidth()
-            didSetInitialZoom = true
+    override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        setupToolPickerIfNeeded()
+        if !hasAppliedInitialZoom && !pages.isEmpty {
+            hasAppliedInitialZoom = true
+            zoomToFitWidth(animated: false)
         }
-        centerContentIfNeeded()
+        updateVisiblePages()
     }
 
     override func viewWillDisappear(_ animated: Bool) {
         super.viewWillDisappear(animated)
-        saveAllDrawings()
+        flushAllPendingDrawings()
     }
 
-    // MARK: - Sync & Layout
+    override func viewDidLayoutSubviews() {
+        super.viewDidLayoutSubviews()
+        centerContentIfNeeded()
+        updateVisiblePages()
+    }
 
-    func sync(
+    // MARK: - Sync Observers (Split Screen)
+
+    private func setupSyncObservers() {
+        pagesObserver = NotificationCenter.default.addObserver(
+            forName: .notesMinusPagesDidChange,
+            object: noteID,
+            queue: .main
+        ) { [weak self] _ in
+            guard let self, !self.recentlyBroadcastedPagesNote else { return }
+            let latest = self.store.loadPages(for: self.noteID)
+            if latest != self.pages {
+                self.pages = latest
+                self.recalculateLayout(forceRemount: false)
+                self.delegate?.canvasController(self, didUpdatePages: latest)
+            }
+        }
+
+        drawingObserver = NotificationCenter.default.addObserver(
+            forName: .notesMinusDrawingDidChange,
+            object: nil,
+            queue: .main
+        ) { [weak self] notification in
+            guard let self,
+                  let changedPageID = notification.object as? UUID,
+                  !self.recentlyBroadcastedDrawingPageIDs.contains(changedPageID),
+                  self.pendingDrawings[changedPageID] == nil,
+                  let mounted = self.mountedPages[changedPageID] else {
+                return
+            }
+            mounted.reloadDrawingFromDisk()
+        }
+    }
+
+    // MARK: - Tool Picker
+
+    private func setupToolPickerIfNeeded() {
+        guard toolPicker == nil, let window = view.window else { return }
+        if #available(iOS 14.0, *) {
+            toolPicker = PKToolPicker.shared(for: window)
+        } else {
+            toolPicker = PKToolPicker()
+        }
+        applyToolStateToMountedPages()
+    }
+
+    // MARK: - State Updates from SwiftUI
+
+    func update(
         pages: [NotePage],
         toolMode: EditorToolMode,
         allowsFingerDrawing: Bool,
-        isToolPickerVisible: Bool,
         dockState: ToolDockState,
-        isRulerActive: Bool
+        isToolPickerVisible: Bool,
+        isRulerActive: Bool,
+        scrollDirection: ScrollDirectionMode,
+        isBottomDockVisible: Bool
     ) {
-        let structureChanged = (pages.map(\.id) != self.pages.map(\.id)) ||
-            (pages.map(\.size) != self.pages.map(\.size))
+        let directionChanged = self.scrollDirection != scrollDirection
+        let pagesChanged = self.pages != pages
+        let dockVisibilityChanged = self.isBottomDockVisible != isBottomDockVisible
 
-        self.pages = pages
         self.toolMode = toolMode
         self.allowsFingerDrawing = allowsFingerDrawing
-        self.isToolPickerVisible = isToolPickerVisible
         self.dockState = dockState
+        self.isToolPickerVisible = isToolPickerVisible
         self.isRulerActive = isRulerActive
+        self.scrollDirection = scrollDirection
+        self.isBottomDockVisible = isBottomDockVisible
 
-        if structureChanged {
-            rebuildPages()
-        } else {
+        if pagesChanged || directionChanged {
+            self.pages = pages
+            recalculateLayout(forceRemount: false)
+            if directionChanged {
+                zoomToFitWidth(animated: true)
+            }
+        } else if dockVisibilityChanged {
+            centerContentIfNeeded()
+        }
+
+        applyToolStateToMountedPages()
+        notifyUndoState()
+    }
+
+    // MARK: - Virtualized Layout & Page Mounting
+
+    private func recalculateLayout(forceRemount: Bool) {
+        let currentIDs = Set(pages.map(\.id))
+
+        for (mountedID, container) in mountedPages where forceRemount || !currentIDs.contains(mountedID) {
+            flushDrawingSave(for: mountedID)
+            container.removeFromSuperview()
+            mountedPages.removeValue(forKey: mountedID)
+        }
+
+        var frames: [CGRect] = []
+        frames.reserveCapacity(pages.count)
+
+        if scrollDirection == .vertical {
+            let maxWidth = max(pages.map(\.width).max() ?? 768, 320)
+            let totalWidth = maxWidth + horizontalPadding * 2
+            var currentY = verticalPadding
+
             for page in pages {
-                if let pageView = pageViews[page.id] {
-                    pageView.update(
-                        page: page,
-                        pdfDocument: resolvePDF(for: page),
-                        toolMode: toolMode,
-                        allowsFingerDrawing: allowsFingerDrawing,
-                        dockState: dockState,
-                        isRulerActive: isRulerActive
-                    )
-                }
+                let originX = (totalWidth - page.width) * 0.5
+                frames.append(CGRect(x: originX, y: currentY, width: page.width, height: page.height))
+                currentY += page.height + pageSpacing
+            }
+
+            let totalHeight = max(200, currentY - pageSpacing + verticalPadding)
+            contentView.frame = CGRect(x: 0, y: 0, width: totalWidth, height: totalHeight)
+        } else {
+            let maxHeight = max(pages.map(\.height).max() ?? 994, 320)
+            let totalHeight = maxHeight + verticalPadding * 2
+            var currentX = horizontalPadding
+
+            for page in pages {
+                let originY = (totalHeight - page.height) * 0.5
+                frames.append(CGRect(x: currentX, y: originY, width: page.width, height: page.height))
+                currentX += page.width + pageSpacing
+            }
+
+            let totalWidth = max(200, currentX - pageSpacing + horizontalPadding)
+            contentView.frame = CGRect(x: 0, y: 0, width: totalWidth, height: totalHeight)
+        }
+
+        pageFrames = frames
+        scrollView.contentSize = CGSize(
+            width: contentView.frame.width * scrollView.zoomScale,
+            height: contentView.frame.height * scrollView.zoomScale
+        )
+
+        for (idx, page) in pages.enumerated() {
+            if let existing = mountedPages[page.id] {
+                existing.frame = frames[idx]
+                existing.syncPageMetadata(page)
             }
         }
 
-        if activePageID == nil || !pages.contains(where: { $0.id == activePageID }) {
-            activePageID = pages.first?.id
-        }
-        updateToolPickerVisibility()
-        reportUndoState()
-    }
-
-    private func resolvePDF(for page: NotePage) -> PDFDocument? {
-        guard case .pdf(let filename, _) = page.kind else { return nil }
-        if let cached = pdfCache[filename] {
-            return cached
-        }
-        let doc = store.pdfDocument(for: filename, in: noteID)
-        if let doc { pdfCache[filename] = doc }
-        return doc
-    }
-
-    private func rebuildPages() {
-        pageViews.values.forEach {
-            toolPicker.removeObserver($0.canvasView)
-            $0.removeFromSuperview()
-        }
-        pageViews.removeAll()
-        orderedPageIDs.removeAll()
-
-        guard !pages.isEmpty else {
-            contentView.frame = .zero
-            scrollView.contentSize = .zero
-            return
+        if activePageIndex >= pages.count {
+            activePageIndex = max(0, pages.count - 1)
         }
 
-        let maxPageWidth = pages.map(\.width).max() ?? 768
-        let canvasWidth = maxPageWidth + edgePadding * 2
-        var currentY: CGFloat = edgePadding
-
-        for page in pages {
-            let drawing = store.loadDrawing(for: page, in: noteID)
-            let pageView = PageContainerView(
-                page: page,
-                drawing: drawing,
-                pdfDocument: resolvePDF(for: page),
-                imageLoader: { [weak self] filename in
-                    guard let self else { return nil }
-                    let url = self.store.imageURL(filename: filename, in: self.noteID)
-                    return UIImage(contentsOfFile: url.path)
-                }
-            )
-
-            let originX = (canvasWidth - page.width) / 2.0
-            pageView.frame = CGRect(x: originX, y: currentY, width: page.width, height: page.height)
-            pageView.applyToolState(
-                toolMode: toolMode,
-                allowsFingerDrawing: allowsFingerDrawing,
-                dockState: dockState,
-                isRulerActive: isRulerActive
-            )
-
-            pageView.onDrawingChanged = { [weak self] changedPage, newDrawing in
-                guard let self else { return }
-                self.store.saveDrawing(newDrawing, for: changedPage, in: self.noteID)
-                if changedPage.id == self.pages.first?.id {
-                    self.store.refreshThumbnail(for: self.noteID, firstPage: changedPage)
-                }
-                self.reportUndoState()
-            }
-
-            pageView.onPageActivated = { [weak self] activatedPage in
-                self?.activatePage(id: activatedPage.id)
-            }
-
-            pageView.onAnnotationsChanged = { [weak self] updatedPage in
-                guard let self else { return }
-                self.delegate?.canvasController(self, didUpdatePageAnnotations: updatedPage)
-            }
-
-            pageView.onEraserFinished = { [weak self] in
-                guard let self else { return }
-                self.delegate?.canvasControllerDidRequestReturnToPen(self)
-            }
-
-            toolPicker.addObserver(pageView.canvasView)
-            contentView.addSubview(pageView)
-            pageViews[page.id] = pageView
-            orderedPageIDs.append(page.id)
-
-            currentY += page.height + pageGap
-        }
-
-        let totalHeight = currentY - pageGap + edgePadding
-        contentView.frame = CGRect(x: 0, y: 0, width: canvasWidth, height: totalHeight)
-        scrollView.contentSize = contentView.frame.size
-        fitPagesToWidth()
-    }
-
-    private func fitPagesToWidth() {
-        let availableWidth = view.bounds.width
-        let targetWidth = contentView.bounds.width
-        guard availableWidth > 0, targetWidth > 0 else { return }
-        let fitScale = min(1.2, max(scrollView.minimumZoomScale, availableWidth / targetWidth))
-        scrollView.setZoomScale(fitScale, animated: false)
         centerContentIfNeeded()
+        updateVisiblePages()
     }
 
-    private func centerContentIfNeeded() {
-        let boundsSize = scrollView.bounds.size
-        var frameToCenter = contentView.frame
-        if frameToCenter.size.width < boundsSize.width {
-            frameToCenter.origin.x = (boundsSize.width - frameToCenter.size.width) / 2.0
-        } else {
-            frameToCenter.origin.x = 0
+    private func updateVisiblePages() {
+        guard !pages.isEmpty, pageFrames.count == pages.count else { return }
+
+        let visibleInContent = scrollView.convert(scrollView.bounds, to: contentView)
+        let mountPadX = scrollDirection == .horizontal ? max(400, visibleInContent.width * 1.2) : 120
+        let mountPadY = scrollDirection == .vertical ? max(400, visibleInContent.height * 1.2) : 120
+        let mountRect = visibleInContent.insetBy(dx: -mountPadX, dy: -mountPadY)
+        let evictRect = visibleInContent.insetBy(dx: -mountPadX * 1.8, dy: -mountPadY * 1.8)
+
+        let activeID = pages.indices.contains(activePageIndex) ? pages[activePageIndex].id : nil
+
+        // Unmount far-away pages if total mounted exceeds 10
+        if mountedPages.count > 10 {
+            for (idx, page) in pages.enumerated() {
+                guard page.id != activeID,
+                      mountedPages[page.id] != nil,
+                      !evictRect.intersects(pageFrames[idx]) else {
+                    continue
+                }
+                flushDrawingSave(for: page.id)
+                mountedPages[page.id]?.removeFromSuperview()
+                mountedPages.removeValue(forKey: page.id)
+            }
         }
-        if frameToCenter.size.height < boundsSize.height {
-            frameToCenter.origin.y = (boundsSize.height - frameToCenter.size.height) / 2.0
-        } else {
-            frameToCenter.origin.y = 0
-        }
-        contentView.frame = frameToCenter
-    }
 
-    private func activatePage(id: UUID) {
-        activePageID = id
-        if let idx = pages.firstIndex(where: { $0.id == id }) {
-            delegate?.canvasController(self, didUpdateActivePageIndex: idx)
-        }
-        updateToolPickerVisibility()
-        reportUndoState()
-    }
-
-    private func updateToolPickerVisibility() {
-        guard let activeID = activePageID, let activeCanvas = pageViews[activeID]?.canvasView else { return }
-        let shouldShowSystemPicker = (toolMode == .draw) && isToolPickerVisible && dockState.useSystemToolPicker
-        toolPicker.setVisible(shouldShowSystemPicker, forFirstResponder: activeCanvas)
-        if shouldShowSystemPicker && !activeCanvas.isFirstResponder {
-            activeCanvas.becomeFirstResponder()
+        // Mount pages entering window
+        for (idx, page) in pages.enumerated() {
+            let frame = pageFrames[idx]
+            let shouldMount = mountRect.intersects(frame) || page.id == activeID
+            if shouldMount, mountedPages[page.id] == nil {
+                mountPage(at: idx, frame: frame)
+            }
         }
     }
 
-    private func reportUndoState() {
-        guard let activeID = activePageID, let um = pageViews[activeID]?.canvasView.undoManager else {
-            delegate?.canvasController(self, didUpdateUndoState: false, canRedo: false)
-            return
+    private func mountPage(at index: Int, frame: CGRect) {
+        let page = pages[index]
+        let container = PageContainerView(
+            page: page,
+            noteID: noteID,
+            store: store,
+            dockState: dockState
+        )
+        container.frame = frame
+
+        container.onDrawingChanged = { [weak self] drawing in
+            guard let self, let livePage = self.pages.first(where: { $0.id == page.id }) else { return }
+            self.scheduleDrawingSave(drawing, for: livePage)
+            self.notifyUndoState()
         }
-        delegate?.canvasController(self, didUpdateUndoState: um.canUndo, canRedo: um.canRedo)
+
+        container.onAnnotationsChanged = { [weak self] updatedPage in
+            guard let self, let idx = self.pages.firstIndex(where: { $0.id == updatedPage.id }) else { return }
+            self.pages[idx] = updatedPage
+            self.recentlyBroadcastedPagesNote = true
+            self.store.savePages(self.pages, for: self.noteID, broadcast: true)
+            self.recentlyBroadcastedPagesNote = false
+            self.delegate?.canvasController(self, didUpdatePages: self.pages)
+            self.notifyUndoState()
+        }
+
+        container.onSnapshotMutated = { [weak self] in
+            guard let self else { return }
+            self.globalUndoPageIDs.append(page.id)
+            if self.globalUndoPageIDs.count > 80 {
+                self.globalUndoPageIDs.removeFirst()
+            }
+            self.globalRedoPageIDs.removeAll()
+            self.notifyUndoState()
+        }
+
+        container.onUndoStateChanged = { [weak self] in
+            self?.notifyUndoState()
+        }
+
+        container.onReturnToPenRequested = { [weak self] in
+            guard let self else { return }
+            self.delegate?.canvasControllerDidRequestReturnToPen(self)
+        }
+
+        container.onDidBecomeActive = { [weak self] in
+            guard let self, let idx = self.pages.firstIndex(where: { $0.id == page.id }) else { return }
+            self.activePageIndex = idx
+            self.delegate?.canvasController(self, didChangeActivePage: idx)
+        }
+
+        configureToolState(for: container)
+        contentView.addSubview(container)
+        mountedPages[page.id] = container
     }
 
-    // MARK: - External Commands
+    private func configureToolState(for container: PageContainerView) {
+        let isDrawing = (toolMode == .draw)
+        let shouldShowSystemPicker = isDrawing && isToolPickerVisible && dockState.useSystemToolPicker
+        container.canvasView.isUserInteractionEnabled = isDrawing
+        container.isTextBoxCreationMode = (toolMode == .text)
+        container.setAllowsFingerDrawing(allowsFingerDrawing)
+        container.applyToolDockState(dockState)
+        container.setRulerActive(isRulerActive)
 
-    func undoActivePage() {
-        guard let activeID = activePageID, let canvas = pageViews[activeID]?.canvasView else { return }
-        canvas.undoManager?.undo()
-        reportUndoState()
+        toolPicker?.setVisible(shouldShowSystemPicker, forFirstResponder: container.canvasView)
+        toolPicker?.addObserver(container.canvasView)
+        if shouldShowSystemPicker && container.page.id == pages[safe: activePageIndex]?.id {
+            container.canvasView.becomeFirstResponder()
+        } else if !shouldShowSystemPicker && container.canvasView.isFirstResponder {
+            container.canvasView.resignFirstResponder()
+        }
     }
 
-    func redoActivePage() {
-        guard let activeID = activePageID, let canvas = pageViews[activeID]?.canvasView else { return }
-        canvas.undoManager?.redo()
-        reportUndoState()
+    private func applyToolStateToMountedPages() {
+        let isDrawing = (toolMode == .draw)
+        scrollView.isScrollEnabled = (toolMode != .draw || !allowsFingerDrawing)
+        scrollView.panGestureRecognizer.minimumNumberOfTouches = isDrawing ? 2 : 1
+
+        for container in mountedPages.values {
+            configureToolState(for: container)
+        }
     }
 
-    func scrollToPage(at index: Int) {
-        guard index >= 0, index < orderedPageIDs.count else { return }
-        let pageID = orderedPageIDs[index]
-        guard let pageView = pageViews[pageID] else { return }
-        let scale = scrollView.zoomScale
-        let targetY = max(0, pageView.frame.minY * scale - 16)
-        scrollView.setContentOffset(CGPoint(x: scrollView.contentOffset.x, y: targetY), animated: true)
-        activatePage(id: pageID)
+    // MARK: - Debounced Drawing Persistence
+
+    private func scheduleDrawingSave(_ drawing: PKDrawing, for page: NotePage) {
+        pendingDrawings[page.id] = (page, drawing)
+        drawingSaveWorkItems[page.id]?.cancel()
+
+        let workItem = DispatchWorkItem { [weak self] in
+            self?.flushDrawingSave(for: page.id)
+        }
+        drawingSaveWorkItems[page.id] = workItem
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5, execute: workItem)
+    }
+
+    private func flushDrawingSave(for pageID: UUID) {
+        drawingSaveWorkItems[pageID]?.cancel()
+        drawingSaveWorkItems.removeValue(forKey: pageID)
+        guard let (page, drawing) = pendingDrawings.removeValue(forKey: pageID) else { return }
+        recentlyBroadcastedDrawingPageIDs.insert(pageID)
+        store.saveDrawing(drawing, for: page, in: noteID, broadcast: true)
+        recentlyBroadcastedDrawingPageIDs.remove(pageID)
+    }
+
+    private func flushAllPendingDrawings() {
+        let keys = Array(pendingDrawings.keys)
+        for id in keys {
+            flushDrawingSave(for: id)
+        }
+    }
+
+    // MARK: - Commands
+
+    func performUndo() {
+        while let targetPageID = globalUndoPageIDs.last {
+            if let container = mountedPages[targetPageID], container.canUndoPage {
+                _ = globalUndoPageIDs.popLast()
+                if container.undoPage() {
+                    globalRedoPageIDs.append(targetPageID)
+                    if let idx = pages.firstIndex(where: { $0.id == targetPageID }) {
+                        activePageIndex = idx
+                        delegate?.canvasController(self, didChangeActivePage: idx)
+                    }
+                    notifyUndoState()
+                    return
+                }
+            } else {
+                _ = globalUndoPageIDs.popLast()
+            }
+        }
+
+        if let container = activeContainer, container.undoPage() {
+            globalRedoPageIDs.append(container.page.id)
+        }
+        notifyUndoState()
+    }
+
+    func performRedo() {
+        while let targetPageID = globalRedoPageIDs.last {
+            if let container = mountedPages[targetPageID], container.canRedoPage {
+                _ = globalRedoPageIDs.popLast()
+                if container.redoPage() {
+                    globalUndoPageIDs.append(targetPageID)
+                    if let idx = pages.firstIndex(where: { $0.id == targetPageID }) {
+                        activePageIndex = idx
+                        delegate?.canvasController(self, didChangeActivePage: idx)
+                    }
+                    notifyUndoState()
+                    return
+                }
+            } else {
+                _ = globalRedoPageIDs.popLast()
+            }
+        }
+
+        if let container = activeContainer, container.redoPage() {
+            globalUndoPageIDs.append(container.page.id)
+        }
+        notifyUndoState()
     }
 
     func insertImageOnActivePage(filename: String, imageSize: CGSize) {
-        guard let activeID = activePageID,
-              let idx = pages.firstIndex(where: { $0.id == activeID }) else { return }
-        var page = pages[idx]
-        let maxW = min(320, page.width * 0.6)
-        let aspect = max(0.2, imageSize.height / max(1, imageSize.width))
-        let w = maxW
-        let h = min(page.height * 0.6, w * aspect)
-        let x = (page.width - w) / 2
-        let y = (page.height - h) / 2
-
-        let annotation = ImageAnnotation(filename: filename, x: x, y: y, width: w, height: h)
-        page.images.append(annotation)
-        pages[idx] = page
-        delegate?.canvasController(self, didUpdatePageAnnotations: page)
+        guard let container = ensureActivePageMounted() else { return }
+        container.addImageAnnotation(filename: filename, imageSize: imageSize)
     }
 
-    private func saveAllDrawings() {
-        for page in pages {
-            if let canvas = pageViews[page.id]?.canvasView {
-                store.saveDrawing(canvas.drawing, for: page, in: noteID)
+    func clearActivePage() {
+        guard let container = ensureActivePageMounted() else { return }
+        let hadContent = !container.canvasView.drawing.strokes.isEmpty
+            || !container.page.customStrokes.isEmpty
+            || !container.page.revealers.isEmpty
+            || !container.page.textBoxes.isEmpty
+            || !container.page.images.isEmpty
+        guard hadContent else { return }
+
+        container.clearAllContent()
+        flushDrawingSave(for: container.page.id)
+        notifyUndoState()
+    }
+
+    func zoomToFitWidth(animated: Bool) {
+        let targetWidth = pages[safe: activePageIndex]?.width ?? (pages.first?.width ?? 768)
+        let availableWidth = max(240, scrollView.bounds.width - 24)
+        let desired = availableWidth / max(1, targetWidth)
+        let clamped = max(scrollView.minimumZoomScale, min(scrollView.maximumZoomScale, desired))
+        scrollView.setZoomScale(clamped, animated: animated)
+        centerContentIfNeeded()
+    }
+
+    func scrollToPage(index: Int, animated: Bool) {
+        guard pageFrames.indices.contains(index) else { return }
+        let frameInContent = pageFrames[index]
+        let scaledFrame = CGRect(
+            x: max(0, frameInContent.origin.x * scrollView.zoomScale - 12),
+            y: max(0, frameInContent.origin.y * scrollView.zoomScale - 12),
+            width: frameInContent.width * scrollView.zoomScale + 24,
+            height: min(scrollView.bounds.height, frameInContent.height * scrollView.zoomScale + 24)
+        )
+        scrollView.scrollRectToVisible(scaledFrame, animated: animated)
+        activePageIndex = index
+        delegate?.canvasController(self, didChangeActivePage: index)
+        updateVisiblePages()
+    }
+
+    private var activeContainer: PageContainerView? {
+        guard let page = pages[safe: activePageIndex] else { return mountedPages.values.first }
+        return mountedPages[page.id]
+    }
+
+    private func ensureActivePageMounted() -> PageContainerView? {
+        guard pages.indices.contains(activePageIndex) else { return nil }
+        let id = pages[activePageIndex].id
+        if mountedPages[id] == nil {
+            mountPage(at: activePageIndex, frame: pageFrames[activePageIndex])
+        }
+        return mountedPages[id]
+    }
+
+    private func notifyUndoState() {
+        let canUndo = globalUndoPageIDs.contains(where: { mountedPages[$0]?.canUndoPage == true })
+            || (activeContainer?.canUndoPage ?? false)
+        let canRedo = globalRedoPageIDs.contains(where: { mountedPages[$0]?.canRedoPage == true })
+            || (activeContainer?.canRedoPage ?? false)
+        delegate?.canvasController(self, didUpdateUndoState: canUndo, canRedo: canRedo)
+    }
+
+    private func centerContentIfNeeded() {
+        let scaledW = contentView.frame.width * scrollView.zoomScale
+        let scaledH = contentView.frame.height * scrollView.zoomScale
+        let offsetX = max((scrollView.bounds.width - scaledW) * 0.5, 0)
+        let offsetY = max((scrollView.bounds.height - scaledH) * 0.5, 8)
+        let bottomInset: CGFloat = isBottomDockVisible ? 115 : 24
+        scrollView.contentInset = UIEdgeInsets(
+            top: offsetY,
+            left: offsetX,
+            bottom: max(offsetY, bottomInset),
+            right: offsetX
+        )
+    }
+
+    private func updateActivePageFromScrollOffset() {
+        let centerInScroll = CGPoint(x: scrollView.bounds.midX, y: scrollView.bounds.midY)
+        let centerInContent = scrollView.convert(centerInScroll, to: contentView)
+
+        var bestIndex = activePageIndex
+        var bestDist = CGFloat.greatestFiniteMagnitude
+
+        for (index, frame) in pageFrames.enumerated() {
+            if frame.contains(centerInContent) {
+                bestIndex = index
+                break
             }
+            let dist = hypot(frame.midX - centerInContent.x, frame.midY - centerInContent.y)
+            if dist < bestDist {
+                bestDist = dist
+                bestIndex = index
+            }
+        }
+
+        if bestIndex != activePageIndex {
+            activePageIndex = bestIndex
+            delegate?.canvasController(self, didChangeActivePage: bestIndex)
         }
     }
 
@@ -416,32 +710,26 @@ final class NotebookCanvasViewController: UIViewController, UIScrollViewDelegate
 
     func scrollViewDidZoom(_ scrollView: UIScrollView) {
         centerContentIfNeeded()
+        updateVisiblePages()
     }
 
-    func scrollViewDidEndDecelerating(_ scrollView: UIScrollView) {
-        updateVisibleActivePage()
+    func scrollViewDidScroll(_ scrollView: UIScrollView) {
+        updateVisiblePages()
+        updateActivePageFromScrollOffset()
     }
 
-    func scrollViewDidEndDragging(_ scrollView: UIScrollView, willDecelerate decelerate: Bool) {
-        if !decelerate {
-            updateVisibleActivePage()
+    // MARK: - UIPencilInteractionDelegate
+
+    func pencilInteractionDidTap(_ interaction: UIPencilInteraction) {
+        let action = UIPencilInteraction.preferredTapAction
+        if action == .switchEraser || action == .switchPrevious {
+            delegate?.canvasControllerDidToggleEraserByPencilDoubleTap(self)
         }
     }
+}
 
-    private func updateVisibleActivePage() {
-        let visibleCenterY = (scrollView.contentOffset.y + scrollView.bounds.height / 2.0) / scrollView.zoomScale
-        var closestIndex = 0
-        var bestDistance = CGFloat.greatestFiniteMagnitude
-        for (idx, id) in orderedPageIDs.enumerated() {
-            guard let pv = pageViews[id] else { continue }
-            let dist = abs(pv.frame.midY - visibleCenterY)
-            if dist < bestDistance {
-                bestDistance = dist
-                closestIndex = idx
-            }
-        }
-        if closestIndex < orderedPageIDs.count {
-            activatePage(id: orderedPageIDs[closestIndex])
-        }
+private extension Array {
+    subscript(safe index: Int) -> Element? {
+        indices.contains(index) ? self[index] : nil
     }
 }

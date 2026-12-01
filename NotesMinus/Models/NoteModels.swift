@@ -84,6 +84,51 @@ enum PageOrientation: String, Codable, CaseIterable, Identifiable {
     }
 }
 
+enum ScrollDirectionMode: String, Codable, CaseIterable, Identifiable {
+    case vertical
+    case horizontal
+
+    var id: String { rawValue }
+
+    var displayName: String {
+        switch self {
+        case .vertical: return "Vertical"
+        case .horizontal: return "Horizontal"
+        }
+    }
+
+    var systemImage: String {
+        switch self {
+        case .vertical: return "arrow.up.and.down"
+        case .horizontal: return "arrow.left.and.right"
+        }
+    }
+}
+
+struct AppPreferences: Codable, Equatable {
+    var defaultTemplate: PaperTemplate = .lined
+    var defaultTheme: PaperTheme = .white
+    var defaultOrientation: PageOrientation = .portrait
+    var defaultAllowsFingerDrawing: Bool = false
+    var scrollDirection: ScrollDirectionMode = .vertical
+
+    private static let key = "NotesMinus.AppPreferences.v1"
+
+    static func load() -> AppPreferences {
+        guard let data = UserDefaults.standard.data(forKey: key),
+              let decoded = try? JSONDecoder().decode(AppPreferences.self, from: data) else {
+            return AppPreferences()
+        }
+        return decoded
+    }
+
+    func save() {
+        if let data = try? JSONEncoder().encode(self) {
+            UserDefaults.standard.set(data, forKey: Self.key)
+        }
+    }
+}
+
 enum DocumentKind: String, Codable, Hashable {
     case notebook
     case mindMap
@@ -520,6 +565,12 @@ struct TextBoxAnnotation: Codable, Identifiable, Hashable {
     var height: CGFloat
     var fontSize: CGFloat
     var colorHex: String
+    var isBold: Bool
+    var backgroundHex: String?
+
+    enum CodingKeys: String, CodingKey {
+        case id, text, x, y, width, height, fontSize, colorHex, isBold, backgroundHex
+    }
 
     init(
         id: UUID = UUID(),
@@ -529,7 +580,9 @@ struct TextBoxAnnotation: Codable, Identifiable, Hashable {
         width: CGFloat = 240,
         height: CGFloat = 80,
         fontSize: CGFloat = 18,
-        colorHex: String = "#1C1C1E"
+        colorHex: String = "#1C1C1E",
+        isBold: Bool = false,
+        backgroundHex: String? = nil
     ) {
         self.id = id
         self.text = text
@@ -539,6 +592,22 @@ struct TextBoxAnnotation: Codable, Identifiable, Hashable {
         self.height = height
         self.fontSize = fontSize
         self.colorHex = colorHex
+        self.isBold = isBold
+        self.backgroundHex = backgroundHex
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(UUID.self, forKey: .id)
+        text = try c.decode(String.self, forKey: .text)
+        x = try c.decode(CGFloat.self, forKey: .x)
+        y = try c.decode(CGFloat.self, forKey: .y)
+        width = try c.decode(CGFloat.self, forKey: .width)
+        height = try c.decode(CGFloat.self, forKey: .height)
+        fontSize = try c.decode(CGFloat.self, forKey: .fontSize)
+        colorHex = try c.decode(String.self, forKey: .colorHex)
+        isBold = try c.decodeIfPresent(Bool.self, forKey: .isBold) ?? false
+        backgroundHex = try c.decodeIfPresent(String.self, forKey: .backgroundHex)
     }
 
     var frame: CGRect {

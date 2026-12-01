@@ -16,12 +16,18 @@ struct NewNoteSheet: View {
     init(
         folders: [Folder],
         initialFolderID: UUID?,
+        defaultTemplate: PaperTemplate = .lined,
+        defaultTheme: PaperTheme = .white,
+        defaultOrientation: PageOrientation = .portrait,
         onCreate: @escaping (String, UUID?, PaperTemplate, PaperTheme, PageOrientation) -> Void
     ) {
         self.folders = folders
         self.initialFolderID = initialFolderID
         self.onCreate = onCreate
         _selectedFolderID = State(initialValue: initialFolderID)
+        _template = State(initialValue: defaultTemplate)
+        _theme = State(initialValue: defaultTheme)
+        _orientation = State(initialValue: defaultOrientation)
     }
 
     var body: some View {

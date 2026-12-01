@@ -3,13 +3,24 @@ import UIKit
 import PDFKit
 import PencilKit
 
+extension Notification.Name {
+    static let notesMinusPagesDidChange = Notification.Name("NotesMinus.PagesDidChange")
+    static let notesMinusDrawingDidChange = Notification.Name("NotesMinus.DrawingDidChange")
+}
+
 @MainActor
 final class LibraryStore: ObservableObject {
     @Published private(set) var index: LibraryIndex = LibraryIndex()
     @Published private(set) var flashcardDecks: [FlashcardDeck] = []
+    @Published var preferences: AppPreferences = AppPreferences.load() {
+        didSet { preferences.save() }
+    }
     @Published var lastErrorMessage: String?
 
     private let fileManager = FileManager.default
+    private var pendingThumbnailTasks: [UUID: Task<Void, Never>] = [:]
+    private var pendingIndexSaveTask: Task<Void, Never>?
+
     private let encoder: JSONEncoder = {
         let enc = JSONEncoder()
         enc.outputFormatting = [.prettyPrinted, .sortedKeys]
@@ -83,7 +94,7 @@ final class LibraryStore: ObservableObject {
     private func loadIndex() {
         guard fileManager.fileExists(atPath: indexURL.path) else {
             index = LibraryIndex()
-            saveIndex()
+            saveIndexNow()
             return
         }
         do {
@@ -94,12 +105,23 @@ final class LibraryStore: ObservableObject {
         }
     }
 
-    private func saveIndex() {
+    private func saveIndexNow() {
+        pendingIndexSaveTask?.cancel()
+        pendingIndexSaveTask = nil
         do {
             let data = try encoder.encode(index)
             try data.write(to: indexURL, options: .atomic)
         } catch {
             lastErrorMessage = "Failed to save library index: \(error.localizedDescription)"
+        }
+    }
+
+    private func scheduleIndexSave() {
+        pendingIndexSaveTask?.cancel()
+        pendingIndexSaveTask = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 1_000_000_000)
+            guard !Task.isCancelled, let self else { return }
+            self.saveIndexNow()
         }
     }
 
@@ -174,7 +196,7 @@ final class LibraryStore: ObservableObject {
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
         let folder = Folder(name: trimmed.isEmpty ? "Untitled Folder" : trimmed, colorHex: colorHex)
         index.folders.append(folder)
-        saveIndex()
+        saveIndexNow()
         return folder
     }
 
@@ -182,7 +204,13 @@ final class LibraryStore: ObservableObject {
         let trimmed = newName.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty, let idx = index.folders.firstIndex(where: { $0.id == id }) else { return }
         index.folders[idx].name = trimmed
-        saveIndex()
+        saveIndexNow()
+    }
+
+    func updateFolderColor(id: UUID, colorHex: String) {
+        guard let idx = index.folders.firstIndex(where: { $0.id == id }) else { return }
+        index.folders[idx].colorHex = colorHex
+        saveIndexNow()
     }
 
     func deleteFolder(id: UUID) {
@@ -190,7 +218,7 @@ final class LibraryStore: ObservableObject {
         for i in index.notes.indices where index.notes[i].folderID == id {
             index.notes[i].folderID = nil
         }
-        saveIndex()
+        saveIndexNow()
     }
 
     // MARK: - Note, Mind Map & PDF Creation
@@ -199,19 +227,22 @@ final class LibraryStore: ObservableObject {
     func createNote(
         title: String,
         folderID: UUID? = nil,
-        template: PaperTemplate = .lined,
-        theme: PaperTheme = .white,
-        orientation: PageOrientation = .portrait,
+        template: PaperTemplate? = nil,
+        theme: PaperTheme? = nil,
+        orientation: PageOrientation? = nil,
         coverStyle: CoverStyle? = nil
     ) -> NoteMetadata {
+        let chosenTemplate = template ?? preferences.defaultTemplate
+        let chosenTheme = theme ?? preferences.defaultTheme
+        let chosenOrientation = orientation ?? preferences.defaultOrientation
         let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
         let note = NoteMetadata(
             title: trimmed.isEmpty ? "Untitled Note" : trimmed,
             folderID: folderID,
             hasPDF: false,
             pageCount: 1,
-            defaultTemplate: template,
-            defaultTheme: theme,
+            defaultTemplate: chosenTemplate,
+            defaultTheme: chosenTheme,
             documentKind: .notebook,
             coverStyle: coverStyle
         )
@@ -220,17 +251,17 @@ final class LibraryStore: ObservableObject {
         try? fileManager.createDirectory(at: dir, withIntermediateDirectories: true)
         try? fileManager.createDirectory(at: assets, withIntermediateDirectories: true)
 
-        let size = orientation.pageSize
+        let size = chosenOrientation.pageSize
         let firstPage = NotePage(
-            kind: .note(template: template, theme: theme),
+            kind: .note(template: chosenTemplate, theme: chosenTheme),
             width: size.width,
             height: size.height
         )
-        savePages([firstPage], for: note.id)
+        savePages([firstPage], for: note.id, broadcast: false)
         generateThumbnail(for: note.id, firstPage: firstPage)
 
         index.notes.insert(note, at: 0)
-        saveIndex()
+        saveIndexNow()
         return note
     }
 
@@ -252,7 +283,7 @@ final class LibraryStore: ObservableObject {
         saveMindMap(MindMapNode.starter(title: finalTitle), for: note.id)
 
         index.notes.insert(note, at: 0)
-        saveIndex()
+        saveIndexNow()
         return note
     }
 
@@ -307,20 +338,55 @@ final class LibraryStore: ObservableObject {
                 folderID: folderID,
                 hasPDF: true,
                 pageCount: pages.count,
-                defaultTemplate: .lined,
-                defaultTheme: .white,
+                defaultTemplate: preferences.defaultTemplate,
+                defaultTheme: preferences.defaultTheme,
                 documentKind: .notebook
             )
 
-            savePages(pages, for: noteID)
+            savePages(pages, for: noteID, broadcast: false)
             generateThumbnail(for: noteID, firstPage: pages[0])
 
             index.notes.insert(note, at: 0)
-            saveIndex()
+            saveIndexNow()
             return note
         } catch {
             try? fileManager.removeItem(at: dir)
             lastErrorMessage = "Failed to import PDF: \(error.localizedDescription)"
+            return nil
+        }
+    }
+
+    /// Appends all pages of an external PDF onto the end of an existing notebook.
+    func appendPDF(from externalURL: URL, to noteID: UUID) -> [NotePage]? {
+        let didAccess = externalURL.startAccessingSecurityScopedResource()
+        defer {
+            if didAccess {
+                externalURL.stopAccessingSecurityScopedResource()
+            }
+        }
+
+        guard let pdfDoc = PDFDocument(url: externalURL), pdfDoc.pageCount > 0 else {
+            lastErrorMessage = "Could not read PDF to insert."
+            return nil
+        }
+
+        let pdfFilename = "extra_\(UUID().uuidString.prefix(8)).pdf"
+        let destPDF = notebookDirectory(for: noteID).appendingPathComponent(pdfFilename)
+        do {
+            try fileManager.copyItem(at: externalURL, to: destPDF)
+            var pages = loadPages(for: noteID)
+            for idx in 0..<pdfDoc.pageCount {
+                guard let pdfPage = pdfDoc.page(at: idx) else { continue }
+                let size = normalizedPageSize(for: pdfPage)
+                pages.append(NotePage(kind: .pdf(pdfFilename: pdfFilename, pageIndex: idx), width: size.width, height: size.height))
+            }
+            if let idx = index.notes.firstIndex(where: { $0.id == noteID }) {
+                index.notes[idx].hasPDF = true
+            }
+            savePages(pages, for: noteID)
+            return pages
+        } catch {
+            lastErrorMessage = "Failed to append PDF: \(error.localizedDescription)"
             return nil
         }
     }
@@ -346,47 +412,47 @@ final class LibraryStore: ObservableObject {
         guard !trimmed.isEmpty, let idx = index.notes.firstIndex(where: { $0.id == id }) else { return }
         index.notes[idx].title = trimmed
         index.notes[idx].modifiedAt = Date()
-        saveIndex()
+        saveIndexNow()
     }
 
     func toggleFavorite(id: UUID) {
         guard let idx = index.notes.firstIndex(where: { $0.id == id }) else { return }
         index.notes[idx].isFavorite.toggle()
-        saveIndex()
+        saveIndexNow()
     }
 
     func setCover(_ cover: CoverStyle?, for noteID: UUID) {
         guard let idx = index.notes.firstIndex(where: { $0.id == noteID }) else { return }
         index.notes[idx].coverStyle = cover
         index.notes[idx].modifiedAt = Date()
-        saveIndex()
+        saveIndexNow()
     }
 
     func setLocked(_ locked: Bool, for noteID: UUID) {
         guard let idx = index.notes.firstIndex(where: { $0.id == noteID }) else { return }
         index.notes[idx].isLocked = locked
-        saveIndex()
+        saveIndexNow()
     }
 
     func moveNote(id: UUID, toFolder folderID: UUID?) {
         guard let idx = index.notes.firstIndex(where: { $0.id == id }) else { return }
         index.notes[idx].folderID = folderID
         index.notes[idx].modifiedAt = Date()
-        saveIndex()
+        saveIndexNow()
     }
 
     func moveToTrash(id: UUID) {
         guard let idx = index.notes.firstIndex(where: { $0.id == id }) else { return }
         index.notes[idx].isTrashed = true
         index.notes[idx].trashedAt = Date()
-        saveIndex()
+        saveIndexNow()
     }
 
     func restoreFromTrash(id: UUID) {
         guard let idx = index.notes.firstIndex(where: { $0.id == id }) else { return }
         index.notes[idx].isTrashed = false
         index.notes[idx].trashedAt = nil
-        saveIndex()
+        saveIndexNow()
     }
 
     func restoreAllTrash() {
@@ -394,7 +460,7 @@ final class LibraryStore: ObservableObject {
             index.notes[idx].isTrashed = false
             index.notes[idx].trashedAt = nil
         }
-        saveIndex()
+        saveIndexNow()
     }
 
     func emptyTrash() {
@@ -403,13 +469,13 @@ final class LibraryStore: ObservableObject {
             try? fileManager.removeItem(at: notebookDirectory(for: id))
         }
         index.notes.removeAll { $0.isTrashed }
-        saveIndex()
+        saveIndexNow()
     }
 
     func permanentlyDeleteNote(id: UUID) {
         index.notes.removeAll { $0.id == id }
         try? fileManager.removeItem(at: notebookDirectory(for: id))
-        saveIndex()
+        saveIndexNow()
     }
 
     @discardableResult
@@ -438,7 +504,7 @@ final class LibraryStore: ObservableObject {
                 modifiedAt: now
             )
             index.notes.insert(copy, at: 0)
-            saveIndex()
+            saveIndexNow()
             return copy
         } catch {
             lastErrorMessage = "Failed to duplicate note: \(error.localizedDescription)"
@@ -460,17 +526,20 @@ final class LibraryStore: ObservableObject {
         }
     }
 
-    func savePages(_ pages: [NotePage], for noteID: UUID) {
+    func savePages(_ pages: [NotePage], for noteID: UUID, broadcast: Bool = true) {
         do {
             let data = try encoder.encode(pages)
             try data.write(to: pagesURL(for: noteID), options: .atomic)
             if let idx = index.notes.firstIndex(where: { $0.id == noteID }) {
                 index.notes[idx].pageCount = pages.count
                 index.notes[idx].modifiedAt = Date()
-                saveIndex()
+                scheduleIndexSave()
             }
             if let first = pages.first {
-                generateThumbnail(for: noteID, firstPage: first)
+                scheduleThumbnailRefresh(for: noteID, firstPage: first)
+            }
+            if broadcast {
+                NotificationCenter.default.post(name: .notesMinusPagesDidChange, object: noteID)
             }
         } catch {
             lastErrorMessage = "Failed to save pages: \(error.localizedDescription)"
@@ -486,13 +555,16 @@ final class LibraryStore: ObservableObject {
         return drawing
     }
 
-    func saveDrawing(_ drawing: PKDrawing, for page: NotePage, in noteID: UUID) {
+    func saveDrawing(_ drawing: PKDrawing, for page: NotePage, in noteID: UUID, broadcast: Bool = true) {
         let url = notebookDirectory(for: noteID).appendingPathComponent(page.drawingFilename)
         do {
             try drawing.dataRepresentation().write(to: url, options: .atomic)
             if let idx = index.notes.firstIndex(where: { $0.id == noteID }) {
                 index.notes[idx].modifiedAt = Date()
-                saveIndex()
+                scheduleIndexSave()
+            }
+            if broadcast {
+                NotificationCenter.default.post(name: .notesMinusDrawingDidChange, object: page.id)
             }
         } catch {
             lastErrorMessage = "Failed to save drawing: \(error.localizedDescription)"
@@ -514,7 +586,7 @@ final class LibraryStore: ObservableObject {
             try? data.write(to: mindMapURL(for: noteID), options: .atomic)
             if let idx = index.notes.firstIndex(where: { $0.id == noteID }) {
                 index.notes[idx].modifiedAt = Date()
-                saveIndex()
+                scheduleIndexSave()
             }
         }
     }
@@ -570,7 +642,16 @@ final class LibraryStore: ObservableObject {
     }
 
     func refreshThumbnail(for noteID: UUID, firstPage: NotePage) {
-        generateThumbnail(for: noteID, firstPage: firstPage)
+        scheduleThumbnailRefresh(for: noteID, firstPage: firstPage)
+    }
+
+    private func scheduleThumbnailRefresh(for noteID: UUID, firstPage: NotePage) {
+        pendingThumbnailTasks[noteID]?.cancel()
+        pendingThumbnailTasks[noteID] = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 1_200_000_000)
+            guard !Task.isCancelled, let self else { return }
+            self.generateThumbnail(for: noteID, firstPage: firstPage)
+        }
     }
 
     // MARK: - Flashcard Decks

@@ -1,15 +1,20 @@
 import SwiftUI
 import PhotosUI
+import UniformTypeIdentifiers
 
 struct NoteEditorView: View {
     let noteID: UUID
+
     @EnvironmentObject private var store: LibraryStore
     @Environment(\.dismiss) private var dismiss
 
     @State private var pages: [NotePage] = []
     @State private var activePageIndex: Int = 0
     @State private var toolMode: EditorToolMode = .draw
-    @State private var allowsFingerDrawing: Bool = true
+    @State private var allowsFingerDrawing: Bool = false
+    @State private var scrollDirection: ScrollDirectionMode = .vertical
+    @State private var hasAppliedInitialPrefs = false
+
     @State private var isToolPickerVisible: Bool = true
     @State private var isRulerActive: Bool = false
     @State private var isDockCollapsed: Bool = false
@@ -20,18 +25,21 @@ struct NoteEditorView: View {
     @State private var canRedo: Bool = false
     @State private var scrollToPageIndex: Int?
 
-    // Modals & Overlays
     @State private var showingPagesSheet = false
     @State private var showingOutlineSearchSheet = false
     @State private var showingTemplateSheet = false
     @State private var showingSplitPickerSheet = false
     @State private var showingRenameAlert = false
+    @State private var showingClearPageConfirm = false
     @State private var renameText = ""
+
+    @State private var showingPhotoPicker = false
     @State private var selectedPhotoItem: PhotosPickerItem?
+    @State private var showingPDFAppendImporter = false
     @State private var exportedPDFURL: URL?
     @State private var showingShareSheet = false
 
-    // Study Widgets
+    // Study widgets
     @State private var showingScratchpad = false
     @State private var showingCalculator = false
     @State private var showingTimer = false
@@ -50,8 +58,12 @@ struct NoteEditorView: View {
         store.metadata(for: noteID)
     }
 
-    private var activePageIsBookmarked: Bool {
-        guard activePageIndex >= 0, activePageIndex < pages.count else { return false }
+    private var isDockCurrentlyVisible: Bool {
+        toolMode == .draw && !dockState.useSystemToolPicker
+    }
+
+    private var isActivePageBookmarked: Bool {
+        guard pages.indices.contains(activePageIndex) else { return false }
         return pages[activePageIndex].isBookmarked
     }
 
@@ -64,12 +76,14 @@ struct NoteEditorView: View {
                     activePageIndex: $activePageIndex,
                     toolMode: $toolMode,
                     allowsFingerDrawing: $allowsFingerDrawing,
-                    isToolPickerVisible: $isToolPickerVisible,
                     dockState: $dockState,
+                    isToolPickerVisible: $isToolPickerVisible,
                     isRulerActive: $isRulerActive,
                     canUndo: $canUndo,
                     canRedo: $canRedo,
                     scrollToPageIndex: $scrollToPageIndex,
+                    scrollDirection: scrollDirection,
+                    isBottomDockVisible: isDockCurrentlyVisible && !isDockCollapsed,
                     store: store,
                     commandProxy: commandProxy,
                     onRequestReturnToPen: returnToPreviousPenIfNeeded
@@ -80,114 +94,138 @@ struct NoteEditorView: View {
                     Divider()
                     SplitSecondaryPaneView(
                         noteID: splitID,
-                        toolMode: $toolMode,
-                        allowsFingerDrawing: $allowsFingerDrawing,
+                        store: store,
                         dockState: $dockState,
-                        isRulerActive: $isRulerActive,
-                        onClose: { splitNoteID = nil }
-                    )
-                }
-            }
-
-            // Floating Study Overlays (Top-Right stack)
-            VStack(alignment: .trailing, spacing: 10) {
-                HStack {
-                    Spacer()
-                    if showingScratchpad {
-                        ScratchpadOverlayView(isPresented: $showingScratchpad)
-                    }
-                    if showingCalculator {
-                        CalculatorOverlayView(isPresented: $showingCalculator)
-                    }
-                    if showingTimer {
-                        TimerOverlayView(isPresented: $showingTimer)
-                    }
-                    if showingAudioBar {
-                        AudioBarOverlayView(
-                            noteID: noteID,
-                            store: store,
-                            audio: audioManager,
-                            recordings: $recordings,
-                            isPresented: $showingAudioBar
-                        )
-                    }
-                }
-                .padding(.top, 12)
-                .padding(.trailing, 14)
-                Spacer()
-            }
-
-            // Bottom Page Counter + Floating Tool Dock
-            VStack {
-                Spacer()
-                HStack(alignment: .bottom) {
-                    if !pages.isEmpty {
-                        HStack(spacing: 6) {
-                            Text("Page \(activePageIndex + 1)/\(pages.count)")
-                                .font(.caption.monospacedDigit())
-                            if activePageIsBookmarked {
-                                Image(systemName: "bookmark.fill")
-                                    .font(.caption2)
-                                    .foregroundStyle(.orange)
-                            }
-                            if audioManager.isRecording {
-                                Circle()
-                                    .fill(.red)
-                                    .frame(width: 8, height: 8)
-                            }
+                        allowsFingerDrawing: allowsFingerDrawing,
+                        scrollDirection: scrollDirection,
+                        onClose: {
+                            withAnimation { splitNoteID = nil }
                         }
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 5)
-                        .background(.ultraThinMaterial, in: Capsule())
-                        .allowsHitTesting(false)
+                    )
+                    .frame(minWidth: 280)
+                }
+            }
+
+            // Top-left floating page pill
+            VStack {
+                HStack {
+                    HStack(spacing: 8) {
+                        Button {
+                            showingPagesSheet = true
+                        } label: {
+                            Text("Page \(min(pages.count, activePageIndex + 1)) / \(max(1, pages.count))")
+                                .font(.caption.monospacedDigit().weight(.semibold))
+                        }
+                        .buttonStyle(.plain)
+
+                        Button {
+                            toggleBookmarkOnActivePage()
+                        } label: {
+                            Image(systemName: isActivePageBookmarked ? "bookmark.fill" : "bookmark")
+                                .font(.caption)
+                                .foregroundStyle(isActivePageBookmarked ? Color.orange : Color.secondary)
+                        }
+                        .buttonStyle(.plain)
                     }
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 6)
+                    .background(.ultraThinMaterial, in: Capsule())
+                    .shadow(color: .black.opacity(0.08), radius: 4, y: 2)
 
                     Spacer()
                 }
                 .padding(.horizontal, 14)
+                .padding(.top, 8)
+                Spacer()
+            }
 
-                if toolMode == .draw && !dockState.useSystemToolPicker {
+            // Draggable Study Widgets stacked safely without horizontal clipping
+            if showingScratchpad || showingCalculator || showingTimer || showingAudioBar {
+                VStack {
+                    HStack {
+                        Spacer()
+                        ScrollView(.vertical, showsIndicators: false) {
+                            VStack(alignment: .trailing, spacing: 10) {
+                                if showingAudioBar {
+                                    DraggableStudyWidget {
+                                        AudioBarOverlayView(
+                                            noteID: noteID,
+                                            store: store,
+                                            audio: audioManager,
+                                            recordings: $recordings,
+                                            isPresented: $showingAudioBar
+                                        )
+                                    }
+                                }
+                                if showingTimer {
+                                    DraggableStudyWidget {
+                                        TimerOverlayView(isPresented: $showingTimer)
+                                    }
+                                }
+                                if showingCalculator {
+                                    DraggableStudyWidget {
+                                        CalculatorOverlayView(isPresented: $showingCalculator)
+                                    }
+                                }
+                                if showingScratchpad {
+                                    DraggableStudyWidget {
+                                        ScratchpadOverlayView(isPresented: $showingScratchpad)
+                                    }
+                                }
+                            }
+                            .padding(.trailing, 14)
+                            .padding(.vertical, 8)
+                        }
+                        .frame(maxHeight: 560)
+                    }
+                    .padding(.top, 44)
+                    Spacer()
+                }
+            }
+
+            // Custom Floating Tool Dock
+            if isDockCurrentlyVisible {
+                VStack {
+                    Spacer()
                     FloatingToolDock(
                         dockState: $dockState,
                         isRulerActive: $isRulerActive,
                         isCollapsed: $isDockCollapsed
                     )
                     .padding(.horizontal, 12)
-                    .padding(.bottom, 12)
+                    .padding(.bottom, 10)
                 }
             }
         }
-        .navigationBarBackButtonHidden(true)
+        .navigationTitle(note?.title ?? "Notebook")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .topBarLeading) {
                 HStack(spacing: 10) {
                     Button {
-                        dismiss()
+                        showingPagesSheet = true
                     } label: {
-                        Label("Library", systemImage: "chevron.left")
+                        Image(systemName: "doc.on.doc")
                     }
+                    .help("Pages")
 
                     Button {
-                        renameText = note?.title ?? ""
-                        showingRenameAlert = true
+                        showingOutlineSearchSheet = true
                     } label: {
-                        Text(note?.title ?? "Note")
-                            .font(.headline)
-                            .lineLimit(1)
-                            .foregroundStyle(.primary)
+                        Image(systemName: "magnifyingglass")
                     }
+                    .help("Outline, Bookmarks & Search")
                 }
             }
 
             ToolbarItem(placement: .principal) {
                 Picker("Mode", selection: $toolMode) {
                     ForEach(EditorToolMode.allCases) { mode in
-                        Label(mode.label, systemImage: mode.systemImage).tag(mode)
+                        Image(systemName: mode.systemImage).tag(mode)
                     }
                 }
                 .pickerStyle(.segmented)
-                .frame(maxWidth: 240)
+                .frame(maxWidth: 190)
             }
 
             ToolbarItemGroup(placement: .topBarTrailing) {
@@ -197,6 +235,7 @@ struct NoteEditorView: View {
                     Image(systemName: "arrow.uturn.backward")
                 }
                 .disabled(!canUndo)
+                .help("Undo")
 
                 Button {
                     commandProxy.redo()
@@ -204,118 +243,150 @@ struct NoteEditorView: View {
                     Image(systemName: "arrow.uturn.forward")
                 }
                 .disabled(!canRedo)
+                .help("Redo")
 
                 Button {
-                    toggleBookmarkOnActivePage()
+                    allowsFingerDrawing.toggle()
                 } label: {
-                    Image(systemName: activePageIsBookmarked ? "bookmark.fill" : "bookmark")
-                        .foregroundStyle(activePageIsBookmarked ? .orange : .primary)
+                    Image(systemName: allowsFingerDrawing ? "hand.draw.fill" : "pencil.tip.crop.circle")
+                        .foregroundStyle(allowsFingerDrawing ? Color.accentColor : Color.primary)
                 }
-
-                PhotosPicker(selection: $selectedPhotoItem, matching: .images) {
-                    Image(systemName: "photo.badge.plus")
-                }
-
-                Button {
-                    showingOutlineSearchSheet = true
-                } label: {
-                    Image(systemName: "text.magnifyingglass")
-                }
-
-                Button {
-                    showingPagesSheet = true
-                } label: {
-                    Image(systemName: "square.grid.2x2")
-                }
+                .help(allowsFingerDrawing ? "Finger Drawing Enabled (Tap for Pencil Only)" : "Apple Pencil Only (Tap for Finger Drawing)")
 
                 Menu {
-                    Section("Study Widgets") {
+                    Section("Canvas View") {
                         Button {
-                            showingAudioBar.toggle()
+                            commandProxy.fitToWidth()
                         } label: {
-                            Label("Voice Recording (\(recordings.count))", systemImage: "mic")
+                            Label("Fit Page to Width", systemImage: "arrow.left.and.right.circle")
                         }
-                        Button {
-                            showingScratchpad.toggle()
-                        } label: {
-                            Label("Draft Scratchpad", systemImage: "scribble.variable")
-                        }
-                        Button {
-                            showingCalculator.toggle()
-                        } label: {
-                            Label("Calculator", systemImage: "plus.forwardslash.minus")
-                        }
-                        Button {
-                            showingTimer.toggle()
-                        } label: {
-                            Label("Study Timer", systemImage: "timer")
-                        }
-                    }
 
-                    Section("Workspace") {
-                        if splitNoteID == nil {
-                            Button {
-                                showingSplitPickerSheet = true
-                            } label: {
-                                Label("Split Screen", systemImage: "rectangle.split.2x1")
-                            }
-                        } else {
-                            Button {
-                                splitNoteID = nil
-                            } label: {
-                                Label("Close Split Screen", systemImage: "rectangle")
-                            }
+                        Button {
+                            scrollDirection = (scrollDirection == .vertical) ? .horizontal : .vertical
+                        } label: {
+                            Label(
+                                scrollDirection == .vertical ? "Switch to Horizontal Pages" : "Switch to Vertical Scroll",
+                                systemImage: scrollDirection == .vertical ? "arrow.left.and.right" : "arrow.up.and.down"
+                            )
                         }
-                    }
 
-                    Section("Pen & Page") {
                         if toolMode == .draw {
-                            if dockState.useSystemToolPicker {
-                                Toggle(isOn: $isToolPickerVisible) {
-                                    Label("Show System Ink Palette", systemImage: "paintpalette")
-                                }
-                            }
-                            Toggle(isOn: $dockState.useSystemToolPicker) {
-                                Label("Use Apple System Tool Picker", systemImage: "pencil.and.outline")
-                            }
-                            Toggle(isOn: $isRulerActive) {
-                                Label("Show Ruler", systemImage: "ruler")
-                            }
-                        }
-
-                        Toggle(isOn: $allowsFingerDrawing) {
-                            Label("Draw with Finger", systemImage: "hand.point.up.left")
-                        }
-
-                        if activePageIsNote {
                             Button {
-                                showingTemplateSheet = true
+                                isToolPickerVisible.toggle()
                             } label: {
-                                Label("Page Template", systemImage: "doc.richtext")
+                                Label(
+                                    isToolPickerVisible ? "Hide Tool Dock" : "Show Tool Dock",
+                                    systemImage: "paintbrush"
+                                )
                             }
+                        }
+                    }
+
+                    Section("Page Actions") {
+                        Button {
+                            toggleBookmarkOnActivePage()
+                        } label: {
+                            Label(
+                                isActivePageBookmarked ? "Remove Bookmark" : "Bookmark This Page",
+                                systemImage: isActivePageBookmarked ? "bookmark.slash" : "bookmark"
+                            )
+                        }
+
+                        Button {
+                            showingTemplateSheet = true
+                        } label: {
+                            Label("Paper Template & Theme", systemImage: "doc.richtext")
                         }
 
                         Button {
                             addBlankPageAtEnd()
                         } label: {
-                            Label("Add Page at End", systemImage: "doc.badge.plus")
+                            Label("Add Blank Page", systemImage: "doc.badge.plus")
                         }
 
-                        if hasCustomStrokesOnActivePage {
-                            Button(role: .destructive) {
-                                clearCustomStrokesOnActivePage()
-                            } label: {
-                                Label("Clear Custom Lines on Page", systemImage: "trash")
-                            }
+                        Button {
+                            showingPDFAppendImporter = true
+                        } label: {
+                            Label("Insert PDF Pages...", systemImage: "doc.badge.arrow.up")
+                        }
+
+                        Button {
+                            showingPhotoPicker = true
+                        } label: {
+                            Label("Insert Image", systemImage: "photo.badge.plus")
+                        }
+
+                        Button(role: .destructive) {
+                            showingClearPageConfirm = true
+                        } label: {
+                            Label("Clear Current Page", systemImage: "eraser.line.dashed")
                         }
                     }
 
-                    Divider()
+                    Section("Study Tools") {
+                        Button {
+                            showingAudioBar.toggle()
+                        } label: {
+                            Label(
+                                showingAudioBar ? "Hide Voice Recorder" : "Voice Recorder",
+                                systemImage: "mic.circle"
+                            )
+                        }
 
-                    Button {
-                        exportCurrentPDF()
-                    } label: {
-                        Label("Export Annotated PDF", systemImage: "square.and.arrow.up")
+                        Button {
+                            showingScratchpad.toggle()
+                        } label: {
+                            Label(
+                                showingScratchpad ? "Hide Scratchpad" : "Floating Scratchpad",
+                                systemImage: "scribble.variable"
+                            )
+                        }
+
+                        Button {
+                            showingCalculator.toggle()
+                        } label: {
+                            Label(
+                                showingCalculator ? "Hide Calculator" : "Calculator",
+                                systemImage: "plus.forwardslash.minus"
+                            )
+                        }
+
+                        Button {
+                            showingTimer.toggle()
+                        } label: {
+                            Label(
+                                showingTimer ? "Hide Timer" : "Study Timer",
+                                systemImage: "timer"
+                            )
+                        }
+                    }
+
+                    Section("Document") {
+                        Button {
+                            if splitNoteID != nil {
+                                splitNoteID = nil
+                            } else {
+                                showingSplitPickerSheet = true
+                            }
+                        } label: {
+                            Label(
+                                splitNoteID == nil ? "Split Screen..." : "Close Split Screen",
+                                systemImage: "rectangle.split.2x1"
+                            )
+                        }
+
+                        Button {
+                            renameText = note?.title ?? ""
+                            showingRenameAlert = true
+                        } label: {
+                            Label("Rename Note", systemImage: "pencil")
+                        }
+
+                        Button {
+                            exportCurrentPDF()
+                        } label: {
+                            Label("Export as PDF", systemImage: "square.and.arrow.up")
+                        }
                     }
                 } label: {
                     Image(systemName: "ellipsis.circle")
@@ -325,31 +396,38 @@ struct NoteEditorView: View {
         .onAppear {
             pages = store.loadPages(for: noteID)
             recordings = store.loadRecordings(for: noteID)
+            if !hasAppliedInitialPrefs {
+                allowsFingerDrawing = store.preferences.defaultAllowsFingerDrawing
+                scrollDirection = store.preferences.scrollDirection
+                hasAppliedInitialPrefs = true
+            }
             if dockState.selectedSlot.kind.isInkingPen {
-                lastWritingSlotID = dockState.selectedSlotID
+                lastWritingSlotID = dockState.selectedSlot.id
             }
             audioManager.onRecordingCompleted = { url, duration in
                 let item = AudioRecordingItem(
                     filename: url.lastPathComponent,
-                    title: "Recording \(recordings.count + 1)",
+                    title: "Note Audio \(recordings.count + 1)",
                     duration: duration
                 )
-                recordings.insert(item, at: 0)
+                recordings.append(item)
                 store.saveRecordings(recordings, for: noteID)
             }
         }
         .onDisappear {
-            if audioManager.isRecording {
-                audioManager.stopRecording()
-            }
+            audioManager.stopRecording()
             audioManager.stopPlayback()
+            if let first = pages.first {
+                store.refreshThumbnail(for: noteID, firstPage: first)
+            }
         }
         .onChange(of: dockState) { _, newValue in
             Self.saveDockState(newValue)
             if newValue.selectedSlot.kind.isInkingPen {
-                lastWritingSlotID = newValue.selectedSlotID
+                lastWritingSlotID = newValue.selectedSlot.id
             }
         }
+        .photosPicker(isPresented: $showingPhotoPicker, selection: $selectedPhotoItem, matching: .images)
         .onChange(of: selectedPhotoItem) { _, newItem in
             guard let newItem else { return }
             Task {
@@ -362,6 +440,25 @@ struct NoteEditorView: View {
                 selectedPhotoItem = nil
             }
         }
+        .fileImporter(
+            isPresented: $showingPDFAppendImporter,
+            allowedContentTypes: [.pdf],
+            allowsMultipleSelection: false
+        ) { result in
+            if case .success(let urls) = result, let url = urls.first {
+                let accessed = url.startAccessingSecurityScopedResource()
+                defer {
+                    if accessed { url.stopAccessingSecurityScopedResource() }
+                }
+                let previousCount = pages.count
+                if let updated = store.appendPDF(from: url, to: noteID) {
+                    pages = updated
+                    if updated.count > previousCount {
+                        scrollToPageIndex = previousCount
+                    }
+                }
+            }
+        }
         .sheet(isPresented: $showingPagesSheet) {
             if let note {
                 PageThumbnailsView(
@@ -369,8 +466,8 @@ struct NoteEditorView: View {
                     pages: $pages,
                     activePageIndex: $activePageIndex,
                     store: store
-                ) { selectedIndex in
-                    scrollToPageIndex = selectedIndex
+                ) { chosenIndex in
+                    scrollToPageIndex = chosenIndex
                 }
             }
         }
@@ -381,25 +478,22 @@ struct NoteEditorView: View {
                     pages: $pages,
                     activePageIndex: $activePageIndex,
                     store: store
-                ) { selectedIndex in
-                    scrollToPageIndex = selectedIndex
+                ) { chosenIndex in
+                    scrollToPageIndex = chosenIndex
                 }
             }
         }
         .sheet(isPresented: $showingTemplateSheet) {
             TemplatePickerSheet(
-                currentTemplate: activePageTemplate,
-                currentTheme: activePageTheme
-            ) { newTemplate, newTheme in
-                applyTemplateToActivePage(template: newTemplate, theme: newTheme)
+                selectedTemplate: currentTemplate(),
+                selectedTheme: currentTheme()
+            ) { tpl, thm in
+                applyTemplateToActivePage(template: tpl, theme: thm)
             }
         }
         .sheet(isPresented: $showingSplitPickerSheet) {
-            SplitDocumentPickerSheet(
-                currentNoteID: noteID,
-                notes: store.index.notes.filter { !$0.isTrashed && $0.documentKind == .notebook && !$0.isLocked }
-            ) { chosenID in
-                splitNoteID = chosenID
+            SplitDocumentPickerSheet(store: store, excludingNoteID: noteID) { pickedID in
+                splitNoteID = pickedID
             }
         }
         .sheet(isPresented: $showingShareSheet) {
@@ -409,75 +503,66 @@ struct NoteEditorView: View {
         }
         .alert("Rename Note", isPresented: $showingRenameAlert) {
             TextField("Title", text: $renameText)
-            Button("Cancel", role: .cancel) {}
             Button("Save") {
                 store.renameNote(id: noteID, newTitle: renameText)
             }
+            Button("Cancel", role: .cancel) {}
+        }
+        .alert("Clear Page?", isPresented: $showingClearPageConfirm) {
+            Button("Clear Page", role: .destructive) {
+                commandProxy.clearActivePage()
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("This clears all ink, vector lines, revealers, text boxes, and images on page \(activePageIndex + 1). You can undo immediately afterward.")
         }
     }
 
     private func toggleBookmarkOnActivePage() {
-        guard activePageIndex >= 0, activePageIndex < pages.count else { return }
+        guard pages.indices.contains(activePageIndex) else { return }
         pages[activePageIndex].isBookmarked.toggle()
         store.savePages(pages, for: noteID)
     }
 
     private func returnToPreviousPenIfNeeded() {
-        guard dockState.returnToPenAfterEraser,
-              dockState.selectedSlot.kind.isEraser,
-              let targetID = lastWritingSlotID,
-              dockState.slots.contains(where: { $0.id == targetID }) else { return }
-        dockState.selectedSlotID = targetID
+        if let targetID = lastWritingSlotID,
+           dockState.slots.contains(where: { $0.id == targetID }) {
+            dockState.selectedSlotID = targetID
+        } else if let fallback = dockState.slots.first(where: { $0.kind.isInkingPen }) {
+            dockState.selectedSlotID = fallback.id
+        }
     }
 
-    private var hasCustomStrokesOnActivePage: Bool {
-        guard activePageIndex >= 0, activePageIndex < pages.count else { return false }
-        return !pages[activePageIndex].customStrokes.isEmpty || !pages[activePageIndex].revealers.isEmpty
-    }
-
-    private func clearCustomStrokesOnActivePage() {
-        guard activePageIndex >= 0, activePageIndex < pages.count else { return }
-        pages[activePageIndex].customStrokes.removeAll()
-        pages[activePageIndex].revealers.removeAll()
-        store.savePages(pages, for: noteID)
-    }
-
-    private var activePageIsNote: Bool {
-        guard activePageIndex >= 0, activePageIndex < pages.count else { return false }
-        if case .note = pages[activePageIndex].kind { return true }
-        return false
-    }
-
-    private var activePageTemplate: PaperTemplate {
-        guard activePageIndex >= 0, activePageIndex < pages.count,
+    private func currentTemplate() -> PaperTemplate {
+        guard pages.indices.contains(activePageIndex),
               case .note(let template, _) = pages[activePageIndex].kind else {
-            return .lined
+            return note?.defaultTemplate ?? .lined
         }
         return template
     }
 
-    private var activePageTheme: PaperTheme {
-        guard activePageIndex >= 0, activePageIndex < pages.count,
+    private func currentTheme() -> PaperTheme {
+        guard pages.indices.contains(activePageIndex),
               case .note(_, let theme) = pages[activePageIndex].kind else {
-            return .white
+            return note?.defaultTheme ?? .white
         }
         return theme
     }
 
     private func applyTemplateToActivePage(template: PaperTemplate, theme: PaperTheme) {
-        guard activePageIndex >= 0, activePageIndex < pages.count else { return }
-        guard case .note = pages[activePageIndex].kind else { return }
+        guard pages.indices.contains(activePageIndex) else { return }
         pages[activePageIndex].kind = .note(template: template, theme: theme)
         store.savePages(pages, for: noteID)
     }
 
     private func addBlankPageAtEnd() {
-        let ref = pages.last
-        let size = ref?.size ?? PageOrientation.portrait.pageSize
-        let template = note?.defaultTemplate ?? .lined
-        let theme = note?.defaultTheme ?? .white
-        let newPage = NotePage(kind: .note(template: template, theme: theme), width: size.width, height: size.height)
-        pages.append(newPage)
+        let size = pages.last?.size ?? PageOrientation.portrait.pageSize
+        let page = NotePage(
+            kind: .note(template: currentTemplate(), theme: currentTheme()),
+            width: size.width,
+            height: size.height
+        )
+        pages.append(page)
         store.savePages(pages, for: noteID)
         scrollToPageIndex = pages.count - 1
     }
@@ -492,11 +577,10 @@ struct NoteEditorView: View {
 
     private static func loadDockState() -> ToolDockState {
         guard let data = UserDefaults.standard.data(forKey: dockDefaultsKey),
-              let decoded = try? JSONDecoder().decode(ToolDockState.self, from: data),
-              !decoded.slots.isEmpty else {
+              let state = try? JSONDecoder().decode(ToolDockState.self, from: data) else {
             return ToolDockState()
         }
-        return decoded
+        return state
     }
 
     private static func saveDockState(_ state: ToolDockState) {
@@ -506,37 +590,78 @@ struct NoteEditorView: View {
     }
 }
 
-// MARK: - Split Screen Secondary Pane & Picker
+// MARK: - Split-Screen Secondary Pane
 
 private struct SplitSecondaryPaneView: View {
     let noteID: UUID
-    @Binding var toolMode: EditorToolMode
-    @Binding var allowsFingerDrawing: Bool
+    let store: LibraryStore
     @Binding var dockState: ToolDockState
-    @Binding var isRulerActive: Bool
+    let allowsFingerDrawing: Bool
+    let scrollDirection: ScrollDirectionMode
     let onClose: () -> Void
 
-    @EnvironmentObject private var store: LibraryStore
     @State private var pages: [NotePage] = []
     @State private var activePageIndex: Int = 0
+    @State private var toolMode: EditorToolMode = .draw
+    @State private var localFingerDrawing: Bool = false
     @State private var isToolPickerVisible: Bool = false
     @State private var canUndo = false
     @State private var canRedo = false
     @State private var scrollToPageIndex: Int?
+    @State private var showingPagesSheet = false
     @State private var proxy = CanvasCommandProxy()
 
     var body: some View {
         VStack(spacing: 0) {
-            HStack {
-                Text(store.metadata(for: noteID)?.title ?? "Split View")
+            HStack(spacing: 8) {
+                Text(store.metadata(for: noteID)?.title ?? "Reference")
                     .font(.caption.weight(.semibold))
                     .lineLimit(1)
+
                 Spacer()
-                if !pages.isEmpty {
-                    Text("p.\(activePageIndex + 1)/\(pages.count)")
-                        .font(.caption2.monospacedDigit())
-                        .foregroundStyle(.secondary)
+
+                Button {
+                    proxy.undo()
+                } label: {
+                    Image(systemName: "arrow.uturn.backward")
+                        .font(.caption)
                 }
+                .disabled(!canUndo)
+
+                Button {
+                    proxy.redo()
+                } label: {
+                    Image(systemName: "arrow.uturn.forward")
+                        .font(.caption)
+                }
+                .disabled(!canRedo)
+
+                Button {
+                    showingPagesSheet = true
+                } label: {
+                    Text("\(min(pages.count, activePageIndex + 1))/\(max(1, pages.count))")
+                        .font(.caption2.monospacedDigit())
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 2)
+                        .background(Color(.secondarySystemFill), in: Capsule())
+                }
+                .buttonStyle(.plain)
+
+                Picker("Mode", selection: $toolMode) {
+                    Image(systemName: "pencil.tip").tag(EditorToolMode.draw)
+                    Image(systemName: "hand.draw").tag(EditorToolMode.pan)
+                }
+                .pickerStyle(.segmented)
+                .frame(width: 84)
+
+                Button {
+                    localFingerDrawing.toggle()
+                } label: {
+                    Image(systemName: localFingerDrawing ? "hand.draw.fill" : "pencil.tip.crop.circle")
+                        .font(.caption)
+                        .foregroundStyle(localFingerDrawing ? Color.accentColor : Color.secondary)
+                }
+
                 Button(action: onClose) {
                     Image(systemName: "xmark.circle.fill")
                         .foregroundStyle(.secondary)
@@ -551,13 +676,15 @@ private struct SplitSecondaryPaneView: View {
                 pages: $pages,
                 activePageIndex: $activePageIndex,
                 toolMode: $toolMode,
-                allowsFingerDrawing: $allowsFingerDrawing,
-                isToolPickerVisible: $isToolPickerVisible,
+                allowsFingerDrawing: $localFingerDrawing,
                 dockState: $dockState,
-                isRulerActive: $isRulerActive,
+                isToolPickerVisible: $isToolPickerVisible,
+                isRulerActive: .constant(false),
                 canUndo: $canUndo,
                 canRedo: $canRedo,
                 scrollToPageIndex: $scrollToPageIndex,
+                scrollDirection: scrollDirection,
+                isBottomDockVisible: false,
                 store: store,
                 commandProxy: proxy,
                 onRequestReturnToPen: {}
@@ -566,43 +693,64 @@ private struct SplitSecondaryPaneView: View {
         }
         .onAppear {
             pages = store.loadPages(for: noteID)
+            localFingerDrawing = allowsFingerDrawing
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .notesMinusPagesDidChange)) { notification in
+            if let changedID = notification.object as? UUID, changedID == noteID {
+                let latest = store.loadPages(for: noteID)
+                if latest != pages {
+                    pages = latest
+                }
+            }
+        }
+        .sheet(isPresented: $showingPagesSheet) {
+            if let meta = store.metadata(for: noteID) {
+                PageThumbnailsView(
+                    note: meta,
+                    pages: $pages,
+                    activePageIndex: $activePageIndex,
+                    store: store
+                ) { chosenIndex in
+                    scrollToPageIndex = chosenIndex
+                }
+            }
         }
     }
 }
 
 private struct SplitDocumentPickerSheet: View {
-    let currentNoteID: UUID
-    let notes: [NoteMetadata]
-    let onPick: (UUID) -> Void
+    @ObservedObject var store: LibraryStore
+    let excludingNoteID: UUID
+    let onSelect: (UUID) -> Void
 
     @Environment(\.dismiss) private var dismiss
+
+    private var candidates: [NoteMetadata] {
+        store.index.notes.filter { !$0.isTrashed && $0.documentKind == .notebook && $0.id != excludingNoteID }
+    }
 
     var body: some View {
         NavigationStack {
             List {
-                if let selfNote = notes.first(where: { $0.id == currentNoteID }) {
-                    Section("Same Document (Side-by-Side)") {
-                        Button {
-                            onPick(selfNote.id)
-                            dismiss()
-                        } label: {
-                            Label("\(selfNote.title) (Compare Pages)", systemImage: "doc.on.doc")
-                        }
-                    }
-                }
-
-                Section("Other Notebooks & PDFs") {
-                    ForEach(notes.filter { $0.id != currentNoteID }) { item in
-                        Button {
-                            onPick(item.id)
-                            dismiss()
-                        } label: {
-                            Label(item.title, systemImage: item.hasPDF ? "doc.richtext" : "note.text")
+                ForEach(candidates) { doc in
+                    Button {
+                        onSelect(doc.id)
+                        dismiss()
+                    } label: {
+                        HStack {
+                            Image(systemName: doc.hasPDF ? "doc.richtext.fill" : "note.text")
+                                .foregroundStyle(Color.accentColor)
+                            VStack(alignment: .leading) {
+                                Text(doc.title)
+                                Text("\(doc.pageCount) page\(doc.pageCount == 1 ? "" : "s")")
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                            }
                         }
                     }
                 }
             }
-            .navigationTitle("Open in Split Screen")
+            .navigationTitle("Split Screen Document")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
@@ -620,44 +768,35 @@ private struct TemplatePickerSheet: View {
 
     @Environment(\.dismiss) private var dismiss
 
-    init(
-        currentTemplate: PaperTemplate,
-        currentTheme: PaperTheme,
-        onApply: @escaping (PaperTemplate, PaperTheme) -> Void
-    ) {
-        _selectedTemplate = State(initialValue: currentTemplate)
-        _selectedTheme = State(initialValue: currentTheme)
-        self.onApply = onApply
-    }
-
     var body: some View {
         NavigationStack {
             Form {
-                Section("Paper Pattern") {
-                    ForEach(PaperTemplate.allCases) { template in
-                        HStack {
-                            Label(template.displayName, systemImage: template.systemImage)
-                            Spacer()
-                            if template == selectedTemplate {
-                                Image(systemName: "checkmark")
-                                    .foregroundStyle(.tint)
-                            }
+                Section("Paper Template") {
+                    Picker("Template", selection: $selectedTemplate) {
+                        ForEach(PaperTemplate.allCases) { tpl in
+                            Label(tpl.displayName, systemImage: tpl.systemImage).tag(tpl)
                         }
-                        .contentShape(Rectangle())
-                        .onTapGesture { selectedTemplate = template }
                     }
+                    .pickerStyle(.inline)
                 }
 
-                Section("Paper Color") {
-                    Picker("Color", selection: $selectedTheme) {
+                Section("Paper Theme") {
+                    Picker("Theme", selection: $selectedTheme) {
                         ForEach(PaperTheme.allCases) { theme in
-                            Text(theme.displayName).tag(theme)
+                            HStack {
+                                Circle()
+                                    .fill(Color(UIColor(hex: theme.backgroundHex)))
+                                    .frame(width: 18, height: 18)
+                                    .overlay(Circle().stroke(Color.secondary.opacity(0.4)))
+                                Text(theme.displayName)
+                            }
+                            .tag(theme)
                         }
                     }
-                    .pickerStyle(.segmented)
+                    .pickerStyle(.inline)
                 }
             }
-            .navigationTitle("Page Template")
+            .navigationTitle("Page Style")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {

@@ -15,25 +15,33 @@ final class WiFiUploadServer: ObservableObject {
     private var targetFolderID: UUID?
 
     func start(store: LibraryStore, folderID: UUID?) {
+        startInternal(store: store, folderID: folderID, port: NWEndpoint.Port(integerLiteral: 8089), allowFallbackPort: true)
+    }
+
+    private func startInternal(store: LibraryStore, folderID: UUID?, port: NWEndpoint.Port, allowFallbackPort: Bool) {
         stop()
         self.store = store
         self.targetFolderID = folderID
 
         do {
             let params = NWParameters.tcp
-            let listener = try NWListener(using: params, on: 8089)
+            let listener = try NWListener(using: params, on: port)
             listener.stateUpdateHandler = { [weak self] state in
                 Task { @MainActor [weak self] in
                     guard let self else { return }
                     switch state {
                     case .ready:
                         self.isRunning = true
-                        let port = listener.port?.rawValue ?? 8089
+                        let actualPort = listener.port?.rawValue ?? 8089
                         let ip = Self.localWiFiIPAddress() ?? "localhost"
-                        self.serverURLString = "http://\(ip):\(port)"
+                        self.serverURLString = "http://\(ip):\(actualPort)"
                     case .failed(let err):
-                        self.errorMessage = "Wi-Fi server failed: \(err.localizedDescription)"
-                        self.isRunning = false
+                        if allowFallbackPort {
+                            self.startInternal(store: store, folderID: folderID, port: .any, allowFallbackPort: false)
+                        } else {
+                            self.errorMessage = "Wi-Fi server failed: \(err.localizedDescription)"
+                            self.isRunning = false
+                        }
                     case .cancelled:
                         self.isRunning = false
                     default:
@@ -47,7 +55,11 @@ final class WiFiUploadServer: ObservableObject {
             listener.start(queue: queue)
             self.listener = listener
         } catch {
-            errorMessage = "Could not start Wi-Fi server: \(error.localizedDescription)"
+            if allowFallbackPort {
+                startInternal(store: store, folderID: folderID, port: .any, allowFallbackPort: false)
+            } else {
+                errorMessage = "Could not start Wi-Fi server: \(error.localizedDescription)"
+            }
         }
     }
 
@@ -75,13 +87,29 @@ final class WiFiUploadServer: ObservableObject {
             if let headerRange = accumulated.range(of: Data("\r\n\r\n".utf8)) {
                 let headerData = accumulated[..<headerRange.lowerBound]
                 let headerStr = String(data: headerData, encoding: .utf8) ?? ""
+                let firstLine = headerStr.components(separatedBy: "\r\n").first ?? ""
+                let method = firstLine.split(separator: " ").first.map(String.init) ?? "GET"
                 let contentLength = Self.parseContentLength(from: headerStr)
                 let bodyStart = headerRange.upperBound
                 let currentBodyCount = accumulated.count - bodyStart
 
-                if currentBodyCount >= contentLength || isComplete {
-                    let bodyData = accumulated[bodyStart..<min(accumulated.count, bodyStart + contentLength)]
-                    self.processHTTPRequest(header: headerStr, body: Data(bodyData), on: connection)
+                let ready: Bool
+                if method == "GET" || method == "HEAD" {
+                    ready = true
+                } else if let contentLength {
+                    ready = currentBodyCount >= contentLength
+                } else {
+                    ready = isComplete
+                }
+
+                if ready {
+                    let bodyData: Data
+                    if let contentLength {
+                        bodyData = Data(accumulated[bodyStart..<min(accumulated.count, bodyStart + contentLength)])
+                    } else {
+                        bodyData = Data(accumulated[bodyStart...])
+                    }
+                    self.processHTTPRequest(header: headerStr, body: bodyData, on: connection)
                     return
                 }
             }
@@ -125,7 +153,6 @@ final class WiFiUploadServer: ObservableObject {
                         self.uploadedFilesLog.insert("Imported PDF: \(cleanName)", at: 0)
                     }
                 } else {
-                    // Import image as a new single-page notebook containing the image
                     let note = store.createNote(
                         title: (cleanName as NSString).deletingPathExtension,
                         folderID: self.targetFolderID,
@@ -162,15 +189,15 @@ final class WiFiUploadServer: ObservableObject {
 
     // MARK: - HTTP Parsing Helpers
 
-    private nonisolated static func parseContentLength(from header: String) -> Int {
+    private nonisolated static func parseContentLength(from header: String) -> Int? {
         for line in header.components(separatedBy: "\r\n") {
             let lower = line.lowercased()
             if lower.hasPrefix("content-length:") {
                 let val = line.dropFirst("content-length:".count).trimmingCharacters(in: .whitespaces)
-                return Int(val) ?? 0
+                return Int(val)
             }
         }
-        return 0
+        return nil
     }
 
     private nonisolated static func parseMultipartBoundary(from header: String) -> String? {
@@ -223,6 +250,7 @@ final class WiFiUploadServer: ObservableObject {
 
     private static func localWiFiIPAddress() -> String? {
         var address: String?
+        var fallback: String?
         var ifaddr: UnsafeMutablePointer<ifaddrs>?
         guard getifaddrs(&ifaddr) == 0, let firstAddr = ifaddr else { return nil }
         defer { freeifaddrs(ifaddr) }
@@ -230,18 +258,24 @@ final class WiFiUploadServer: ObservableObject {
         for ptr in sequence(first: firstAddr, next: { $0.pointee.ifa_next }) {
             let interface = ptr.pointee
             let addrFamily = interface.ifa_addr.pointee.sa_family
-            if addrFamily == UInt8(AF_INET) {
+            let flags = Int32(interface.ifa_flags)
+            let isUp = (flags & (IFF_UP | IFF_RUNNING)) == (IFF_UP | IFF_RUNNING)
+            let isLoopback = (flags & IFF_LOOPBACK) != 0
+            if addrFamily == UInt8(AF_INET) && isUp && !isLoopback {
                 let name = String(cString: interface.ifa_name)
+                var hostname = [CChar](repeating: 0, count: Int(NI_MAXHOST))
+                getnameinfo(interface.ifa_addr, socklen_t(interface.ifa_addr.pointee.sa_len),
+                            &hostname, socklen_t(hostname.count), nil, 0, NI_NUMERICHOST)
+                let ip = String(cString: hostname)
                 if name == "en0" || name == "en1" {
-                    var hostname = [CChar](repeating: 0, count: Int(NI_MAXHOST))
-                    getnameinfo(interface.ifa_addr, socklen_t(interface.ifa_addr.pointee.sa_len),
-                                &hostname, socklen_t(hostname.count), nil, 0, NI_NUMERICHOST)
-                    address = String(cString: hostname)
+                    address = ip
                     break
+                } else if fallback == nil {
+                    fallback = ip
                 }
             }
         }
-        return address
+        return address ?? fallback
     }
 
     private nonisolated static func uploadHTMLPage() -> String {
@@ -256,7 +290,6 @@ final class WiFiUploadServer: ObservableObject {
           body{font-family:-apple-system,BlinkMacSystemFont,sans-serif;max-width:560px;margin:48px auto;padding:0 20px;background:#f5f5f7;color:#1d1d1f}
           .card{background:#fff;border-radius:18px;padding:32px;box-shadow:0 8px 24px rgba(0,0,0,.08);text-align:center}
           .drop{border:2px dashed #007aff;border-radius:14px;padding:42px 20px;margin:20px 0;cursor:pointer;background:#f7faff}
-          button{background:#007aff;color:#fff;border:0;border-radius:10px;padding:12px 22px;font-size:15px;font-weight:600;cursor:pointer}
           #status{margin-top:16px;font-size:14px;color:#3a3a3c;text-align:left}
         </style>
         </head>

@@ -21,6 +21,7 @@
 		D551AB3E929B84335C01EE4C /* CoverPickerSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8FB96CFB6D9E6F53E663DAA9 /* CoverPickerSheet.swift */; };
 		6A48D962EBFC051585C664B9 /* WiFiImportSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = EC69E6F7DFACE35FD83B857A /* WiFiImportSheet.swift */; };
 		05A250B7A1AE20ECA0A41591 /* FlashcardsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 94F72EDE3A2848F298E8C63D /* FlashcardsView.swift */; };
+		B1C2D3E4F5061728394A5B6C /* SettingsSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = A0B1C2D3E4F5061728394A5B /* SettingsSheet.swift */; };
 		86B1FBB0ECBDA83AD1CCA41E /* MindMapEditorView.swift in Sources */ = {isa = PBXBuildFile; fileRef = FD6770E2A2C2B3EA604277D2 /* MindMapEditorView.swift */; };
 		F6C048363A7234E7A74C6D8F /* NoteEditorView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 38BB10FB6B9180CB82BFC90D /* NoteEditorView.swift */; };
 		C8C2F5DBB9B75938D4BAE32D /* FloatingToolDock.swift in Sources */ = {isa = PBXBuildFile; fileRef = 93E7B7EE39A5BC88CC66D6EF /* FloatingToolDock.swift */; };
@@ -48,6 +49,7 @@
 		8FB96CFB6D9E6F53E663DAA9 /* CoverPickerSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "CoverPickerSheet.swift"; path = "NotesMinus/Views/Library/CoverPickerSheet.swift"; sourceTree = SOURCE_ROOT; };
 		EC69E6F7DFACE35FD83B857A /* WiFiImportSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "WiFiImportSheet.swift"; path = "NotesMinus/Views/Library/WiFiImportSheet.swift"; sourceTree = SOURCE_ROOT; };
 		94F72EDE3A2848F298E8C63D /* FlashcardsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "FlashcardsView.swift"; path = "NotesMinus/Views/Library/FlashcardsView.swift"; sourceTree = SOURCE_ROOT; };
+		A0B1C2D3E4F5061728394A5B /* SettingsSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "SettingsSheet.swift"; path = "NotesMinus/Views/Library/SettingsSheet.swift"; sourceTree = SOURCE_ROOT; };
 		FD6770E2A2C2B3EA604277D2 /* MindMapEditorView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "MindMapEditorView.swift"; path = "NotesMinus/Views/MindMap/MindMapEditorView.swift"; sourceTree = SOURCE_ROOT; };
 		38BB10FB6B9180CB82BFC90D /* NoteEditorView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "NoteEditorView.swift"; path = "NotesMinus/Views/Editor/NoteEditorView.swift"; sourceTree = SOURCE_ROOT; };
 		93E7B7EE39A5BC88CC66D6EF /* FloatingToolDock.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "FloatingToolDock.swift"; path = "NotesMinus/Views/Editor/FloatingToolDock.swift"; sourceTree = SOURCE_ROOT; };
@@ -141,6 +143,7 @@
 				8FB96CFB6D9E6F53E663DAA9 /* CoverPickerSheet.swift */,
 				EC69E6F7DFACE35FD83B857A /* WiFiImportSheet.swift */,
 				94F72EDE3A2848F298E8C63D /* FlashcardsView.swift */,
+				A0B1C2D3E4F5061728394A5B /* SettingsSheet.swift */,
 			);
 			name = "Library";
 			sourceTree = "<group>";
@@ -241,6 +244,7 @@
 				D551AB3E929B84335C01EE4C /* CoverPickerSheet.swift in Sources */,
 				6A48D962EBFC051585C664B9 /* WiFiImportSheet.swift in Sources */,
 				05A250B7A1AE20ECA0A41591 /* FlashcardsView.swift in Sources */,
+				B1C2D3E4F5061728394A5B6C /* SettingsSheet.swift in Sources */,
 				86B1FBB0ECBDA83AD1CCA41E /* MindMapEditorView.swift in Sources */,
 				F6C048363A7234E7A74C6D8F /* NoteEditorView.swift in Sources */,
 				C8C2F5DBB9B75938D4BAE32D /* FloatingToolDock.swift in Sources */,
@@ -295,14 +299,14 @@
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 2;
+				CURRENT_PROJECT_VERSION = 3;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = NotesMinus/Info.plist;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 1.2.0;
+				MARKETING_VERSION = 1.3.0;
 				PRODUCT_BUNDLE_IDENTIFIER = com.notesminus.app;
 				PRODUCT_NAME = NotesMinus;
 				TARGETED_DEVICE_FAMILY = "1,2";
@@ -315,14 +319,14 @@
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 2;
+				CURRENT_PROJECT_VERSION = 3;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = NotesMinus/Info.plist;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 1.2.0;
+				MARKETING_VERSION = 1.3.0;
 				PRODUCT_BUNDLE_IDENTIFIER = com.notesminus.app;
 				PRODUCT_NAME = NotesMinus;
 				TARGETED_DEVICE_FAMILY = "1,2";
