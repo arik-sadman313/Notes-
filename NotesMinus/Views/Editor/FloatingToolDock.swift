@@ -10,12 +10,13 @@ struct FloatingToolDock: View {
     var onOpenStamps: (() -> Void)? = nil
     var onInsertPhoto: (() -> Void)? = nil
 
+    @Environment(\.colorScheme) private var colorScheme
     @State private var showingStylePopover = false
     @State private var showingSettingsPopover = false
 
     private let quickColors = [
-        "#1C1C1E", "#007AFF", "#FF3B30", "#34C759",
-        "#FF9500", "#AF52DE", "#FFD60A"
+        "#1C1C1E", "#FFFFFF", "#007AFF", "#FF3B30",
+        "#34C759", "#FF9500", "#AF52DE", "#FFD60A"
     ]
 
     private let quickWidths: [CGFloat] = [2.0, 4.0, 8.0, 15.0]
@@ -42,6 +43,21 @@ struct FloatingToolDock: View {
         )
     }
 
+    private func visibleSwatchColor(for hex: String) -> Color {
+        Color(UIColor(hex: hex))
+    }
+
+    private func visibleIconColor(for hex: String) -> Color {
+        let ui = UIColor(hex: hex)
+        if colorScheme == .dark && ui.perceivedLuminance < 0.16 {
+            return .white
+        }
+        if colorScheme == .light && ui.perceivedLuminance > 0.92 {
+            return .black
+        }
+        return Color(ui)
+    }
+
     var body: some View {
         if dockState.useSystemToolPicker {
             HStack(spacing: 8) {
@@ -65,7 +81,7 @@ struct FloatingToolDock: View {
             } label: {
                 HStack(spacing: 6) {
                     Image(systemName: dockState.selectedSlot.kind.systemImage)
-                        .foregroundStyle(Color(UIColor(hex: dockState.selectedSlot.colorHex)))
+                        .foregroundStyle(visibleIconColor(for: dockState.selectedSlot.colorHex))
                     Text(dockState.selectedSlot.kind.displayName)
                         .font(.caption.weight(.semibold))
                     Image(systemName: "chevron.up")
@@ -79,24 +95,25 @@ struct FloatingToolDock: View {
             .buttonStyle(.plain)
         } else {
             VStack(spacing: 6) {
-                // Quick 1-Tap Color Swatch + Stroke Thickness + Insert Bar
+                // Quick 1-Tap Color Swatch + Stroke Thickness Bar
                 if showQuickColorBar && dockState.selectedSlot.kind.supportsColorAndWidth {
                     ScrollView(.horizontal, showsIndicators: false) {
-                        HStack(spacing: 8) {
-                            ForEach(quickColors.prefix(6), id: \.self) { hex in
+                        HStack(spacing: 9) {
+                            ForEach(quickColors.prefix(7), id: \.self) { hex in
+                                let isSelected = dockState.selectedSlot.colorHex.uppercased() == hex.uppercased()
                                 Button {
                                     if let idx = dockState.slots.firstIndex(where: { $0.id == dockState.selectedSlot.id }) {
                                         dockState.slots[idx].colorHex = hex
                                     }
                                 } label: {
                                     Circle()
-                                        .fill(Color(UIColor(hex: hex)))
-                                        .frame(width: 20, height: 20)
+                                        .fill(visibleSwatchColor(for: hex))
+                                        .frame(width: 21, height: 21)
                                         .overlay(
                                             Circle()
                                                 .stroke(
-                                                    dockState.selectedSlot.colorHex == hex ? Color.accentColor : Color.primary.opacity(0.18),
-                                                    lineWidth: dockState.selectedSlot.colorHex == hex ? 2.5 : 1
+                                                    isSelected ? Color.accentColor : Color.primary.opacity(0.32),
+                                                    lineWidth: isSelected ? 2.8 : 1
                                                 )
                                         )
                                 }
@@ -105,7 +122,7 @@ struct FloatingToolDock: View {
 
                             ColorPicker("", selection: activeColorBinding, supportsOpacity: false)
                                 .labelsHidden()
-                                .frame(width: 22, height: 22)
+                                .frame(width: 24, height: 24)
 
                             Divider()
                                 .frame(height: 18)
@@ -119,22 +136,22 @@ struct FloatingToolDock: View {
                                 } label: {
                                     ZStack {
                                         Circle()
-                                            .fill(isMatch ? Color.accentColor.opacity(0.2) : Color.clear)
+                                            .fill(isMatch ? Color.accentColor.opacity(0.24) : Color.clear)
                                             .frame(width: 26, height: 26)
                                         Circle()
-                                            .fill(Color(UIColor(hex: dockState.selectedSlot.colorHex)))
+                                            .fill(visibleIconColor(for: dockState.selectedSlot.colorHex))
                                             .frame(width: max(4, min(14, width * 0.9)), height: max(4, min(14, width * 0.9)))
                                     }
                                 }
                                 .buttonStyle(.plain)
                             }
                         }
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 5)
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 6)
                     }
                     .background(.ultraThickMaterial, in: Capsule())
-                    .overlay(Capsule().stroke(Color.primary.opacity(0.08), lineWidth: 1))
-                    .shadow(color: .black.opacity(0.10), radius: 8, y: 2)
+                    .overlay(Capsule().stroke(Color.primary.opacity(0.12), lineWidth: 1))
+                    .shadow(color: .black.opacity(0.12), radius: 8, y: 2)
                 }
 
                 // Main Tool Bar
@@ -144,7 +161,10 @@ struct FloatingToolDock: View {
                             ForEach(dockState.slots) { slot in
                                 ToolSlotButton(
                                     slot: slot,
-                                    isSelected: slot.id == dockState.selectedSlotID
+                                    isSelected: slot.id == dockState.selectedSlotID,
+                                    iconColor: slot.kind.supportsColorAndWidth
+                                        ? visibleIconColor(for: slot.colorHex)
+                                        : (slot.id == dockState.selectedSlotID ? Color.accentColor : Color.primary)
                                 ) {
                                     if dockState.selectedSlotID == slot.id, slot.kind.supportsColorAndWidth {
                                         showingStylePopover.toggle()
@@ -203,7 +223,7 @@ struct FloatingToolDock: View {
                         Image(systemName: "ruler")
                             .font(.system(size: 15, weight: .semibold))
                             .frame(width: 32, height: 32)
-                            .background(isRulerActive ? Color.accentColor.opacity(0.2) : Color.clear, in: Circle())
+                            .background(isRulerActive ? Color.accentColor.opacity(0.22) : Color.clear, in: Circle())
                             .foregroundStyle(isRulerActive ? Color.accentColor : .primary)
                     }
                     .buttonStyle(.plain)
@@ -214,9 +234,9 @@ struct FloatingToolDock: View {
                             showingStylePopover.toggle()
                         } label: {
                             Circle()
-                                .fill(Color(UIColor(hex: dockState.selectedSlot.colorHex)))
+                                .fill(visibleSwatchColor(for: dockState.selectedSlot.colorHex))
                                 .frame(width: 22, height: 22)
-                                .overlay(Circle().stroke(Color.primary.opacity(0.25), lineWidth: 1.5))
+                                .overlay(Circle().stroke(Color.primary.opacity(0.32), lineWidth: 1.5))
                                 .frame(width: 32, height: 32)
                         }
                         .buttonStyle(.plain)
@@ -258,11 +278,11 @@ struct FloatingToolDock: View {
                 .background(.ultraThickMaterial, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
                 .overlay(
                     RoundedRectangle(cornerRadius: 22, style: .continuous)
-                        .stroke(Color.primary.opacity(0.08), lineWidth: 1)
+                        .stroke(Color.primary.opacity(0.12), lineWidth: 1)
                 )
-                .shadow(color: .black.opacity(0.16), radius: 14, y: 5)
+                .shadow(color: .black.opacity(0.18), radius: 14, y: 5)
             }
-            .frame(maxWidth: 780)
+            .frame(maxWidth: 820)
         }
     }
 }
@@ -270,6 +290,7 @@ struct FloatingToolDock: View {
 private struct ToolSlotButton: View {
     let slot: DockToolSlot
     let isSelected: Bool
+    let iconColor: Color
     let action: () -> Void
 
     var body: some View {
@@ -277,24 +298,21 @@ private struct ToolSlotButton: View {
             VStack(spacing: 3) {
                 ZStack {
                     RoundedRectangle(cornerRadius: 10, style: .continuous)
-                        .fill(isSelected ? Color.accentColor.opacity(0.16) : Color.primary.opacity(0.04))
-                        .frame(width: 40, height: 34)
+                        .fill(isSelected ? Color.accentColor.opacity(0.18) : Color.primary.opacity(0.06))
+                        .frame(width: 42, height: 34)
 
                     Image(systemName: slot.kind.systemImage)
-                        .font(.system(size: 16, weight: isSelected ? .bold : .regular))
-                        .foregroundStyle(
-                            slot.kind.supportsColorAndWidth
-                            ? Color(UIColor(hex: slot.colorHex))
-                            : (isSelected ? Color.accentColor : Color.primary)
-                        )
+                        .font(.system(size: 16, weight: isSelected ? .bold : .medium))
+                        .foregroundStyle(iconColor)
                 }
 
                 Text(slot.kind.displayName)
-                    .font(.system(size: 9, weight: isSelected ? .bold : .medium))
+                    .font(.system(size: 9.5, weight: isSelected ? .bold : .medium))
                     .lineLimit(1)
+                    .minimumScaleFactor(0.75)
                     .foregroundStyle(isSelected ? Color.accentColor : .secondary)
             }
-            .frame(width: 52)
+            .frame(width: 58)
             .padding(.vertical, 2)
             .overlay(
                 RoundedRectangle(cornerRadius: 11, style: .continuous)
@@ -334,7 +352,7 @@ private struct ToolStylePopover: View {
                             .frame(width: 28, height: 28)
                             .overlay(
                                 Circle()
-                                    .stroke(slot.colorHex == hex ? Color.accentColor : Color.primary.opacity(0.2), lineWidth: slot.colorHex == hex ? 2.5 : 1)
+                                    .stroke(slot.colorHex == hex ? Color.accentColor : Color.primary.opacity(0.28), lineWidth: slot.colorHex == hex ? 2.5 : 1)
                             )
                     }
                     .buttonStyle(.plain)
@@ -399,8 +417,8 @@ private struct ToolBehaviorPopover: View {
             Text("Pen & Tool Settings")
                 .font(.headline)
 
-            Toggle("Auto-Shape Hold-to-Snap", isOn: $dockState.autoShapeEnabled)
-            Text("Draw a straight line, circle, oval, or rectangle smoothly to snap it cleanly.")
+            Toggle("Hold-to-Snap Auto-Shape", isOn: $dockState.autoShapeEnabled)
+            Text("Pause still (~0.3s) at the end of a line, circle, or box before lifting to snap cleanly without affecting handwriting.")
                 .font(.caption)
                 .foregroundStyle(.secondary)
 
@@ -425,7 +443,7 @@ private struct ToolBehaviorPopover: View {
             }
         }
         .padding(16)
-        .frame(width: 280)
+        .frame(width: 290)
         .presentationCompactAdaptation(.popover)
     }
 }

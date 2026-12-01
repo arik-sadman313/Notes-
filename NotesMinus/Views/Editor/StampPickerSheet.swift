@@ -2,13 +2,16 @@ import SwiftUI
 
 struct StampPickerSheet: View {
     let defaultColorHex: String
+    var onDarkPaper: Bool = false
     let onSelectStamp: (StampKind, String) -> Void
 
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.colorScheme) private var colorScheme
     @State private var selectedColorHex: String = "#1C1C1E"
 
     private let colorPalette: [(name: String, hex: String)] = [
-        ("Ink Black", "#1C1C1E"),
+        ("White", "#FFFFFF"),
+        ("Black", "#1C1C1E"),
         ("Blue", "#007AFF"),
         ("Crimson", "#FF3B30"),
         ("Emerald", "#34C759"),
@@ -22,25 +25,26 @@ struct StampPickerSheet: View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 20) {
-                    // Color selector strip
                     VStack(alignment: .leading, spacing: 8) {
                         Text("Stroke Color")
                             .font(.subheadline.weight(.semibold))
                             .foregroundStyle(.secondary)
-                        HStack(spacing: 12) {
-                            ForEach(colorPalette, id: \.hex) { item in
-                                Button {
-                                    selectedColorHex = item.hex
-                                } label: {
-                                    Circle()
-                                        .fill(Color(UIColor(hex: item.hex)))
-                                        .frame(width: 28, height: 28)
-                                        .overlay(
-                                            Circle()
-                                                .stroke(selectedColorHex == item.hex ? Color.accentColor : Color.primary.opacity(0.2), lineWidth: selectedColorHex == item.hex ? 3 : 1)
-                                        )
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            HStack(spacing: 12) {
+                                ForEach(colorPalette, id: \.hex) { item in
+                                    Button {
+                                        selectedColorHex = item.hex
+                                    } label: {
+                                        Circle()
+                                            .fill(Color(UIColor(hex: item.hex)))
+                                            .frame(width: 28, height: 28)
+                                            .overlay(
+                                                Circle()
+                                                    .stroke(selectedColorHex == item.hex ? Color.accentColor : Color.primary.opacity(0.28), lineWidth: selectedColorHex == item.hex ? 3 : 1)
+                                            )
+                                    }
+                                    .buttonStyle(.plain)
                                 }
-                                .buttonStyle(.plain)
                             }
                         }
                     }
@@ -61,8 +65,12 @@ struct StampPickerSheet: View {
                                             dismiss()
                                         } label: {
                                             VStack(spacing: 8) {
-                                                StampPreviewThumbnail(kind: kind, colorHex: selectedColorHex)
-                                                    .frame(width: 78, height: 62)
+                                                StampPreviewThumbnail(
+                                                    kind: kind,
+                                                    colorHex: selectedColorHex,
+                                                    useDarkAdaptive: (colorScheme == .dark)
+                                                )
+                                                .frame(width: 78, height: 62)
 
                                                 Text(kind.displayName)
                                                     .font(.caption.weight(.medium))
@@ -74,7 +82,7 @@ struct StampPickerSheet: View {
                                             .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
                                             .overlay(
                                                 RoundedRectangle(cornerRadius: 14, style: .continuous)
-                                                    .stroke(Color.primary.opacity(0.07), lineWidth: 1)
+                                                    .stroke(Color.primary.opacity(0.08), lineWidth: 1)
                                             )
                                         }
                                         .buttonStyle(.plain)
@@ -96,7 +104,11 @@ struct StampPickerSheet: View {
                 }
             }
             .onAppear {
-                selectedColorHex = defaultColorHex
+                if onDarkPaper && UIColor(hex: defaultColorHex).perceivedLuminance < 0.16 {
+                    selectedColorHex = "#FFFFFF"
+                } else {
+                    selectedColorHex = defaultColorHex
+                }
             }
         }
     }
@@ -105,6 +117,7 @@ struct StampPickerSheet: View {
 private struct StampPreviewThumbnail: View {
     let kind: StampKind
     let colorHex: String
+    let useDarkAdaptive: Bool
 
     var body: some View {
         Image(uiImage: renderThumbnail())
@@ -114,11 +127,11 @@ private struct StampPreviewThumbnail: View {
 
     private func renderThumbnail() -> UIImage {
         let size = CGSize(width: 96, height: 74)
-        let stamp = StampAnnotation(kind: kind, x: 0, y: 0, width: size.width, height: size.height, colorHex: colorHex, lineWidth: 2.2)
+        let stamp = StampAnnotation(kind: kind, x: 0, y: 0, width: size.width, height: size.height, colorHex: colorHex, lineWidth: 2.4)
         let renderer = UIGraphicsImageRenderer(size: size)
         return renderer.image { ctx in
             let rect = CGRect(origin: .zero, size: size).insetBy(dx: 8, dy: 6)
-            StampRenderer.draw(stamp, in: rect, context: ctx.cgContext)
+            StampRenderer.draw(stamp, in: rect, context: ctx.cgContext, onDarkPaper: useDarkAdaptive)
         }
     }
 }

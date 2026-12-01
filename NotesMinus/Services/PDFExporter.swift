@@ -114,8 +114,14 @@ enum PDFExporter {
             }
         }
 
+        let isDarkPaper: Bool
+        switch page.kind {
+        case .note(_, let theme): isDarkPaper = theme.isDark
+        case .pdf: isDarkPaper = page.pdfDarkFilter
+        }
+
         for stamp in page.stamps {
-            StampRenderer.draw(stamp, in: stamp.frame, context: cg)
+            StampRenderer.draw(stamp, in: stamp.frame, context: cg, onDarkPaper: isDarkPaper)
         }
 
         for textBox in page.textBoxes {
@@ -127,9 +133,12 @@ enum PDFExporter {
             let font: UIFont = textBox.isBold
                 ? .boldSystemFont(ofSize: textBox.fontSize)
                 : .systemFont(ofSize: textBox.fontSize)
+            let inkColor: UIColor = (textBox.backgroundHex != nil)
+                ? UIColor(hex: textBox.colorHex)
+                : UIColor.adaptiveInk(hex: textBox.colorHex, onDarkPaper: isDarkPaper)
             let attrs: [NSAttributedString.Key: Any] = [
                 .font: font,
-                .foregroundColor: UIColor(hex: textBox.colorHex)
+                .foregroundColor: inkColor
             ]
             let insetFrame = textBox.frame.insetBy(dx: 6, dy: 6)
             (textBox.text as NSString).draw(
@@ -141,7 +150,7 @@ enum PDFExporter {
         }
 
         for stroke in page.customStrokes {
-            CustomStrokeRenderer.draw(stroke, in: cg)
+            CustomStrokeRenderer.draw(stroke, in: cg, onDarkPaper: isDarkPaper)
         }
 
         let drawing = store.loadDrawing(for: page, in: noteID)

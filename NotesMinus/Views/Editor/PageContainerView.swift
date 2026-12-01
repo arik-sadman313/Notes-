@@ -141,22 +141,31 @@ final class PassiveStrokeTrackerRecognizer: UIGestureRecognizer {
     var trackedPoints: [CGPoint] = []
     var allowsFingerInput: Bool = true
     var isEraserMode: Bool = false
+    var didHoldAtEnd: Bool = false
     var onEraserMove: ((CGPoint) -> Void)?
+
+    private var anchorPoint: CGPoint?
+    private var lastMovedTimestamp: TimeInterval = 0
 
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
         guard (event.allTouches?.count ?? touches.count) == 1,
               let touch = touches.first else {
             trackedPoints.removeAll()
+            didHoldAtEnd = false
             state = .failed
             return
         }
         if !allowsFingerInput && touch.type != .pencil {
             trackedPoints.removeAll()
+            didHoldAtEnd = false
             state = .failed
             return
         }
         let loc = touch.location(in: view)
         trackedPoints = [loc]
+        anchorPoint = loc
+        lastMovedTimestamp = Date().timeIntervalSinceReferenceDate
+        didHoldAtEnd = false
         if isEraserMode {
             onEraserMove?(loc)
         }
@@ -167,13 +176,24 @@ final class PassiveStrokeTrackerRecognizer: UIGestureRecognizer {
         guard (event.allTouches?.count ?? touches.count) == 1,
               let touch = touches.first else {
             trackedPoints.removeAll()
+            didHoldAtEnd = false
             state = .failed
             return
         }
+        let now = Date().timeIntervalSinceReferenceDate
         let coalesced = event.coalescedTouches(for: touch) ?? [touch]
         for item in coalesced {
             let loc = item.location(in: view)
             trackedPoints.append(loc)
+            if let anchor = anchorPoint {
+                if hypot(loc.x - anchor.x, loc.y - anchor.y) > 7.5 {
+                    anchorPoint = loc
+                    lastMovedTimestamp = now
+                }
+            } else {
+                anchorPoint = loc
+                lastMovedTimestamp = now
+            }
             if isEraserMode {
                 onEraserMove?(loc)
             }
@@ -189,11 +209,14 @@ final class PassiveStrokeTrackerRecognizer: UIGestureRecognizer {
                 onEraserMove?(loc)
             }
         }
+        let dwell = Date().timeIntervalSinceReferenceDate - lastMovedTimestamp
+        didHoldAtEnd = (dwell >= 0.28)
         state = .failed // Never block PKCanvasView's own touches
     }
 
     override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent) {
         trackedPoints.removeAll()
+        didHoldAtEnd = false
         state = .failed
     }
 }
@@ -209,12 +232,15 @@ final class CustomInkOverlayView: UIView {
     var vanishDuration: Double = 2.0
     var allowsFingerDrawing: Bool = true
     var isDrawModeActive: Bool = true
+    var onDarkPaper: Bool = false { didSet { setNeedsDisplay() } }
 
     var onCustomStrokesChanged: (([CustomStrokeAnnotation]) -> Void)?
     var onRevealersChanged: (([RevealerAnnotation]) -> Void)?
 
     private var activePoints: [CGPoint] = []
     private var activeTouch: UITouch?
+    private var holdAnchorPoint: CGPoint?
+    private var lastHoldMoveTime: TimeInterval = 0
     private var laserPoints: [CGPoint] = []
     private var laserFadeTimer: Timer?
     private var laserOpacity: CGFloat = 1.0
@@ -342,6 +368,8 @@ final class CustomInkOverlayView: UIView {
 
         if activeSlot.kind.customStrokeStyle != nil {
             activePoints = [loc]
+            holdAnchorPoint = loc
+            lastHoldMoveTime = Date().timeIntervalSinceReferenceDate
             setNeedsDisplay()
         }
     }
@@ -354,6 +382,7 @@ final class CustomInkOverlayView: UIView {
             return
         }
         let loc = activeTouch.location(in: self)
+        let now = Date().timeIntervalSinceReferenceDate
 
         if activeSlot.kind == .revealer, revealerOrigin != nil {
             revealerCurrent = loc
@@ -377,6 +406,15 @@ final class CustomInkOverlayView: UIView {
                 if let last = activePoints.last, hypot(p.x - last.x, p.y - last.y) >= 1.5 {
                     activePoints.append(p)
                 }
+                if let anchor = holdAnchorPoint {
+                    if hypot(p.x - anchor.x, p.y - anchor.y) > 7.5 {
+                        holdAnchorPoint = p
+                        lastHoldMoveTime = now
+                    }
+                } else {
+                    holdAnchorPoint = p
+                    lastHoldMoveTime = now
+                }
             }
             setNeedsDisplay()
         }
@@ -391,15 +429,19 @@ final class CustomInkOverlayView: UIView {
         self.activeTouch = nil
 
         if activeSlot.kind == .revealer, let origin = revealerOrigin {
-            let rect = CGRect(
-                x: min(origin.x, loc.x),
-                y: min(origin.y, loc.y),
-                width: abs(loc.x - origin.x),
-                height: abs(loc.y - origin.y)
-            )
+            let rawW = abs(loc.x - origin.x)
+            let rawH = abs(loc.y - origin.y)
             revealerOrigin = nil
             revealerCurrent = nil
-            if rect.width >= 20 && rect.height >= 14 {
+            if rawW >= 14 || rawH >= 14 {
+                let targetH = max(24, rawH)
+                let targetW = max(36, rawW)
+                let rect = CGRect(
+                    x: min(origin.x, loc.x),
+                    y: min(origin.y, loc.y) - (rawH < 24 ? (24 - rawH) * 0.5 : 0),
+                    width: targetW,
+                    height: targetH
+                )
                 let item = RevealerAnnotation(
                     x: rect.origin.x,
                     y: rect.origin.y,
@@ -424,8 +466,9 @@ final class CustomInkOverlayView: UIView {
             if activePoints.count == 1 {
                 activePoints.append(CGPoint(x: loc.x + 1, y: loc.y + 1))
             }
+            let heldStill = (Date().timeIntervalSinceReferenceDate - lastHoldMoveTime) >= 0.28
             if activePoints.count >= 2 {
-                let committed = makeCommittedCustomStroke(style: style, rawPoints: activePoints)
+                let committed = makeCommittedCustomStroke(style: style, rawPoints: activePoints, didHoldAtEnd: heldStill)
                 customStrokes.append(committed)
                 onCustomStrokesChanged?(customStrokes)
             }
@@ -475,8 +518,8 @@ final class CustomInkOverlayView: UIView {
         }
     }
 
-    private func makeCommittedCustomStroke(style: CustomStrokeStyle, rawPoints: [CGPoint]) -> CustomStrokeAnnotation {
-        if autoShapeEnabled, let snapped = ShapeSnapper.recognize(points: rawPoints) {
+    private func makeCommittedCustomStroke(style: CustomStrokeStyle, rawPoints: [CGPoint], didHoldAtEnd: Bool) -> CustomStrokeAnnotation {
+        if autoShapeEnabled, didHoldAtEnd, let snapped = ShapeSnapper.recognize(points: rawPoints) {
             switch snapped {
             case .line(let start, let end):
                 return CustomStrokeAnnotation(
@@ -571,7 +614,7 @@ final class CustomInkOverlayView: UIView {
         guard let cg = UIGraphicsGetCurrentContext() else { return }
 
         for stroke in customStrokes {
-            CustomStrokeRenderer.draw(stroke, in: cg)
+            CustomStrokeRenderer.draw(stroke, in: cg, onDarkPaper: onDarkPaper)
         }
 
         if let style = activeSlot.kind.customStrokeStyle, activePoints.count >= 2 {
@@ -583,7 +626,7 @@ final class CustomInkOverlayView: UIView {
                 lineWidth: activeSlot.width,
                 opacity: activeSlot.opacity
             )
-            CustomStrokeRenderer.draw(preview, in: cg)
+            CustomStrokeRenderer.draw(preview, in: cg, onDarkPaper: onDarkPaper)
         }
 
         for revealer in revealers {
@@ -651,6 +694,10 @@ final class AnnotationStampView: UIView {
 
     var isSelected: Bool = false {
         didSet { updateSelectionUI() }
+    }
+
+    var onDarkPaper: Bool = false {
+        didSet { renderLayerView.onDarkPaper = onDarkPaper }
     }
 
     init(model: StampAnnotation) {
@@ -787,6 +834,7 @@ final class AnnotationStampView: UIView {
 
     private final class StampCanvasSubView: UIView {
         var stamp: StampAnnotation? { didSet { setNeedsDisplay() } }
+        var onDarkPaper: Bool = false { didSet { setNeedsDisplay() } }
 
         override init(frame: CGRect) {
             super.init(frame: frame)
@@ -801,7 +849,7 @@ final class AnnotationStampView: UIView {
 
         override func draw(_ rect: CGRect) {
             guard let stamp, let cg = UIGraphicsGetCurrentContext() else { return }
-            StampRenderer.draw(stamp, in: bounds, context: cg)
+            StampRenderer.draw(stamp, in: bounds, context: cg, onDarkPaper: onDarkPaper)
         }
     }
 }
@@ -977,6 +1025,10 @@ final class AnnotationTextBoxView: UIView, UITextViewDelegate {
 
     var isSelected: Bool = false {
         didSet { updateSelectionUI() }
+    }
+
+    var onDarkPaper: Bool = false {
+        didSet { applyStyling() }
     }
 
     private let paletteHexes = ["#1C1C1E", "#007AFF", "#FF3B30", "#34C759", "#FF9500", "#AF52DE"]
@@ -1159,7 +1211,8 @@ final class AnnotationTextBoxView: UIView, UITextViewDelegate {
             ofSize: model.fontSize,
             weight: model.isBold ? .bold : .regular
         )
-        textView.textColor = UIColor(hex: model.colorHex)
+        let effectiveDark = onDarkPaper && (model.backgroundHex == nil || model.backgroundHex?.isEmpty == true)
+        textView.textColor = UIColor.adaptiveInk(hex: model.colorHex, onDarkPaper: effectiveDark)
         boldButton?.backgroundColor = model.isBold ? UIColor.systemBlue.withAlphaComponent(0.22) : UIColor.secondarySystemBackground
         placeholderLabel.isHidden = !textView.text.isEmpty
         updateBackgroundAppearance()
@@ -1378,6 +1431,17 @@ final class PageContainerView: UIView, PKCanvasViewDelegate, UIGestureRecognizer
         didSet {
             annotationLayer.isDrawModeActive = isDrawModeActive
             customInkOverlay.isDrawModeActive = isDrawModeActive
+            if isDrawModeActive && !oldValue {
+                endEditing(true)
+                selectAnnotation(nil)
+            }
+        }
+    }
+
+    private var isDarkPaper: Bool {
+        switch page.kind {
+        case .note(_, let theme): return theme.isDark
+        case .pdf: return page.pdfDarkFilter
         }
     }
 
@@ -1542,6 +1606,12 @@ final class PageContainerView: UIView, PKCanvasViewDelegate, UIGestureRecognizer
                 self.rightMarginView = mv
             }
         }
+
+        let dark = isDarkPaper
+        canvasView.overrideUserInterfaceStyle = dark ? .dark : .light
+        customInkOverlay.onDarkPaper = dark
+        stampViews.values.forEach { $0.onDarkPaper = dark }
+        textBoxViews.values.forEach { $0.onDarkPaper = dark }
     }
 
     private func setupCanvas(initialDrawing: PKDrawing) {
@@ -1571,23 +1641,32 @@ final class PageContainerView: UIView, PKCanvasViewDelegate, UIGestureRecognizer
         customInkOverlay.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         customInkOverlay.customStrokes = page.customStrokes
         customInkOverlay.revealers = page.revealers
+        customInkOverlay.onDarkPaper = isDarkPaper
 
         customInkOverlay.onCustomStrokesChanged = { [weak self] updated in
             guard let self else { return }
             let previous = self.lastCommittedSnapshot
+            let wasErased = updated.count < previous.customStrokes.count
             self.page.customStrokes = updated
             self.pushUndoSnapshot(previous)
             self.onDidBecomeActive?()
             self.onAnnotationsChanged?(self.page)
+            if wasErased && self.dockState.returnToPenAfterEraser && self.dockState.selectedSlot.kind.isEraser {
+                self.onReturnToPenRequested?()
+            }
         }
 
         customInkOverlay.onRevealersChanged = { [weak self] updated in
             guard let self else { return }
             let previous = self.lastCommittedSnapshot
+            let wasErased = updated.count < previous.revealers.count
             self.page.revealers = updated
             self.pushUndoSnapshot(previous)
             self.onDidBecomeActive?()
             self.onAnnotationsChanged?(self.page)
+            if wasErased && self.dockState.returnToPenAfterEraser && self.dockState.selectedSlot.kind.isEraser {
+                self.onReturnToPenRequested?()
+            }
         }
 
         addSubview(customInkOverlay)
@@ -1861,6 +1940,7 @@ final class PageContainerView: UIView, PKCanvasViewDelegate, UIGestureRecognizer
 
         for stampModel in page.stamps {
             let stampView = AnnotationStampView(model: stampModel)
+            stampView.onDarkPaper = isDarkPaper
             stampView.isSelected = (stampModel.id == selectedAnnotationID)
 
             stampView.onSelect = { [weak self] id in
@@ -1893,6 +1973,7 @@ final class PageContainerView: UIView, PKCanvasViewDelegate, UIGestureRecognizer
 
         for txtModel in page.textBoxes {
             let txtView = AnnotationTextBoxView(model: txtModel)
+            txtView.onDarkPaper = isDarkPaper
             txtView.isSelected = (txtModel.id == selectedAnnotationID)
 
             txtView.onSelect = { [weak self] id in
@@ -1952,6 +2033,7 @@ final class PageContainerView: UIView, PKCanvasViewDelegate, UIGestureRecognizer
         let oldCount = lastDrawingSnapshot.strokes.count
 
         if dockState.autoShapeEnabled,
+           strokeTracker.didHoldAtEnd,
            dockState.selectedSlot.kind.isInkingPen,
            currentCount == oldCount + 1,
            strokeTracker.trackedPoints.count >= 6,

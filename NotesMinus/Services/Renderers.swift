@@ -29,6 +29,23 @@ extension UIColor {
         }
         return String(format: "#%02X%02X%02X", Int(round(r * 255)), Int(round(g * 255)), Int(round(b * 255)))
     }
+
+    var perceivedLuminance: CGFloat {
+        var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
+        guard getRed(&r, green: &g, blue: &b, alpha: &a) else { return 0.5 }
+        return 0.299 * r + 0.587 * g + 0.114 * b
+    }
+
+    static func adaptiveInk(hex: String, onDarkPaper: Bool) -> UIColor {
+        let base = UIColor(hex: hex)
+        if onDarkPaper && base.perceivedLuminance < 0.16 {
+            return UIColor(hex: "#F5F5F7")
+        }
+        if !onDarkPaper && base.perceivedLuminance > 0.92 {
+            return UIColor(hex: "#1C1C1E")
+        }
+        return base
+    }
 }
 
 enum PaperTemplateRenderer {
@@ -288,25 +305,36 @@ enum PaperTemplateRenderer {
 }
 
 enum PDFPageRenderer {
+    private static let renderLock = NSLock()
+
     static func draw(pdfPage: PDFPage, in rect: CGRect, context cg: CGContext, darkFilter: Bool = false) {
+        renderLock.lock()
+        defer { renderLock.unlock() }
+
+        let pageBox = pdfPage.bounds(for: .cropBox)
+        let isRotated = (pdfPage.rotation % 180) != 0
+        let visualW = max(1, isRotated ? pageBox.height : pageBox.width)
+        let visualH = max(1, isRotated ? pageBox.width : pageBox.height)
+        let scale = min(rect.width / visualW, rect.height / visualH)
+        let drawW = visualW * scale
+        let drawH = visualH * scale
+        let tx = rect.minX + (rect.width - drawW) * 0.5
+        let ty = rect.maxY - (rect.height - drawH) * 0.5
+
         cg.saveGState()
-        cg.translateBy(x: rect.minX, y: rect.maxY)
-        cg.scaleBy(x: 1, y: -1)
-        let localRect = CGRect(origin: .zero, size: rect.size)
+        cg.clip(to: rect)
+        cg.translateBy(x: tx, y: ty)
+        cg.scaleBy(x: scale, y: -scale)
+        cg.concatenate(pdfPage.transform(for: .cropBox))
         if let cgPage = pdfPage.pageRef {
-            let transform = cgPage.getDrawingTransform(
-                .cropBox,
-                rect: localRect,
-                rotate: 0,
-                preserveAspectRatio: true
-            )
-            cg.concatenate(transform)
             cg.drawPDFPage(cgPage)
         } else {
-            let pageBounds = pdfPage.bounds(for: .cropBox)
-            let scale = min(rect.width / max(1, pageBounds.width), rect.height / max(1, pageBounds.height))
-            cg.scaleBy(x: scale, y: scale)
-            cg.translateBy(x: -pageBounds.origin.x, y: -pageBounds.origin.y)
+            // Fallback without transform concatenation if pageRef unavailable
+            cg.restoreGState()
+            cg.saveGState()
+            cg.clip(to: rect)
+            cg.translateBy(x: tx, y: ty)
+            cg.scaleBy(x: scale, y: -scale)
             pdfPage.draw(with: .cropBox, to: cg)
         }
         cg.restoreGState()
@@ -314,7 +342,7 @@ enum PDFPageRenderer {
         if darkFilter {
             cg.saveGState()
             cg.setBlendMode(.difference)
-            UIColor(white: 0.88, alpha: 1.0).setFill()
+            UIColor(white: 0.90, alpha: 1.0).setFill()
             cg.fill(rect)
             cg.restoreGState()
         }
@@ -324,9 +352,9 @@ enum PDFPageRenderer {
 // MARK: - Vector Stamps (Tables, Math Axes, 3D Shapes, Chemistry, Callouts)
 
 enum StampRenderer {
-    static func draw(_ stamp: StampAnnotation, in rect: CGRect, context cg: CGContext) {
+    static func draw(_ stamp: StampAnnotation, in rect: CGRect, context cg: CGContext, onDarkPaper: Bool = false) {
         cg.saveGState()
-        let color = UIColor(hex: stamp.colorHex)
+        let color = UIColor.adaptiveInk(hex: stamp.colorHex, onDarkPaper: onDarkPaper)
         color.setStroke()
         color.setFill()
         cg.setLineWidth(stamp.lineWidth)
@@ -544,12 +572,13 @@ enum StampRenderer {
 // MARK: - Custom Line & Shape Pens (Single, Dashed, Double, Triple, Wavy, Double Wavy)
 
 enum CustomStrokeRenderer {
-    static func draw(_ stroke: CustomStrokeAnnotation, in cg: CGContext) {
-        let pts = stroke.points.map(\.cgPoint)
-        guard pts.count >= 2 else { return }
+    static func draw(_ stroke: CustomStrokeAnnotation, in cg: CGContext, onDarkPaper: Bool = false) {
+        let rawPts = stroke.points.map(\.cgPoint)
+        guard rawPts.count >= 2 else { return }
+        let pts = stroke.shapeKind == .polyline ? smoothPolyline(rawPts) : rawPts
 
         cg.saveGState()
-        let color = UIColor(hex: stroke.colorHex).withAlphaComponent(stroke.opacity)
+        let color = UIColor.adaptiveInk(hex: stroke.colorHex, onDarkPaper: onDarkPaper).withAlphaComponent(stroke.opacity)
         cg.setStrokeColor(color.cgColor)
         cg.setLineCap(.round)
         cg.setLineJoin(.round)
@@ -706,6 +735,26 @@ enum CustomStrokeRenderer {
             }
         }
         cg.strokePath()
+    }
+
+    private static func smoothPolyline(_ points: [CGPoint]) -> [CGPoint] {
+        guard points.count >= 4 else { return points }
+        var smoothed = points
+        for _ in 0..<2 {
+            var next = [smoothed[0]]
+            for i in 1..<(smoothed.count - 1) {
+                let p = CGPoint(
+                    x: smoothed[i - 1].x * 0.25 + smoothed[i].x * 0.5 + smoothed[i + 1].x * 0.25,
+                    y: smoothed[i - 1].y * 0.25 + smoothed[i].y * 0.5 + smoothed[i + 1].y * 0.25
+                )
+                next.append(p)
+            }
+            if let last = smoothed.last {
+                next.append(last)
+            }
+            smoothed = next
+        }
+        return smoothed
     }
 
     private static func offsetPolyline(_ points: [CGPoint], by distance: CGFloat) -> [CGPoint] {

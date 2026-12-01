@@ -20,6 +20,7 @@ final class LibraryStore: ObservableObject {
     private let fileManager = FileManager.default
     private var pendingThumbnailTasks: [UUID: Task<Void, Never>] = [:]
     private var pendingIndexSaveTask: Task<Void, Never>?
+    private var pdfDocCache: [String: PDFDocument] = [:]
 
     private let encoder: JSONEncoder = {
         let enc = JSONEncoder()
@@ -287,6 +288,26 @@ final class LibraryStore: ObservableObject {
         return note
     }
 
+    private func copyExternalPDF(_ externalURL: URL, to destPDF: URL) throws {
+        var coordError: NSError?
+        var copyErr: Error?
+        let coordinator = NSFileCoordinator()
+        coordinator.coordinate(readingItemAt: externalURL, options: .withoutChanges, error: &coordError) { coordURL in
+            do {
+                if fileManager.fileExists(atPath: destPDF.path) {
+                    try fileManager.removeItem(at: destPDF)
+                }
+                try fileManager.copyItem(at: coordURL, to: destPDF)
+            } catch {
+                copyErr = error
+            }
+        }
+        if coordError != nil || copyErr != nil || !fileManager.fileExists(atPath: destPDF.path) {
+            let data = try Data(contentsOf: externalURL)
+            try data.write(to: destPDF, options: .atomic)
+        }
+    }
+
     @discardableResult
     func importPDF(from externalURL: URL, folderID: UUID? = nil) -> NoteMetadata? {
         let didAccess = externalURL.startAccessingSecurityScopedResource()
@@ -294,11 +315,6 @@ final class LibraryStore: ObservableObject {
             if didAccess {
                 externalURL.stopAccessingSecurityScopedResource()
             }
-        }
-
-        guard let pdfDoc = PDFDocument(url: externalURL), pdfDoc.pageCount > 0 else {
-            lastErrorMessage = "Could not open PDF file."
-            return nil
         }
 
         let noteID = UUID()
@@ -309,7 +325,14 @@ final class LibraryStore: ObservableObject {
             try fileManager.createDirectory(at: assets, withIntermediateDirectories: true)
             let pdfFilename = "source.pdf"
             let destPDF = dir.appendingPathComponent(pdfFilename)
-            try fileManager.copyItem(at: externalURL, to: destPDF)
+            try copyExternalPDF(externalURL, to: destPDF)
+
+            guard let pdfDoc = PDFDocument(url: destPDF), pdfDoc.pageCount > 0 else {
+                try? fileManager.removeItem(at: dir)
+                lastErrorMessage = "Could not read any pages from the selected PDF."
+                return nil
+            }
+            pdfDocCache["\(noteID.uuidString)/\(pdfFilename)"] = pdfDoc
 
             var pages: [NotePage] = []
             pages.reserveCapacity(pdfDoc.pageCount)
@@ -365,15 +388,20 @@ final class LibraryStore: ObservableObject {
             }
         }
 
-        guard let pdfDoc = PDFDocument(url: externalURL), pdfDoc.pageCount > 0 else {
-            lastErrorMessage = "Could not read PDF to insert."
-            return nil
-        }
-
+        let dir = notebookDirectory(for: noteID)
         let pdfFilename = "extra_\(UUID().uuidString.prefix(8)).pdf"
-        let destPDF = notebookDirectory(for: noteID).appendingPathComponent(pdfFilename)
+        let destPDF = dir.appendingPathComponent(pdfFilename)
         do {
-            try fileManager.copyItem(at: externalURL, to: destPDF)
+            try fileManager.createDirectory(at: dir, withIntermediateDirectories: true)
+            try copyExternalPDF(externalURL, to: destPDF)
+
+            guard let pdfDoc = PDFDocument(url: destPDF), pdfDoc.pageCount > 0 else {
+                try? fileManager.removeItem(at: destPDF)
+                lastErrorMessage = "Could not read pages from the selected PDF."
+                return nil
+            }
+            pdfDocCache["\(noteID.uuidString)/\(pdfFilename)"] = pdfDoc
+
             var pages = loadPages(for: noteID)
             for idx in 0..<pdfDoc.pageCount {
                 guard let pdfPage = pdfDoc.page(at: idx) else { continue }
@@ -382,11 +410,13 @@ final class LibraryStore: ObservableObject {
             }
             if let idx = index.notes.firstIndex(where: { $0.id == noteID }) {
                 index.notes[idx].hasPDF = true
+                index.notes[idx].modifiedAt = Date()
             }
             savePages(pages, for: noteID)
             return pages
         } catch {
-            lastErrorMessage = "Failed to append PDF: \(error.localizedDescription)"
+            try? fileManager.removeItem(at: destPDF)
+            lastErrorMessage = "Failed to insert PDF pages: \(error.localizedDescription)"
             return nil
         }
     }
@@ -637,8 +667,14 @@ final class LibraryStore: ObservableObject {
     }
 
     func pdfDocument(for filename: String, in noteID: UUID) -> PDFDocument? {
+        let key = "\(noteID.uuidString)/\(filename)"
+        if let cached = pdfDocCache[key] {
+            return cached
+        }
         let url = notebookDirectory(for: noteID).appendingPathComponent(filename)
-        return PDFDocument(url: url)
+        guard let doc = PDFDocument(url: url) else { return nil }
+        pdfDocCache[key] = doc
+        return doc
     }
 
     func refreshThumbnail(for noteID: UUID, firstPage: NotePage) {
@@ -708,12 +744,18 @@ final class LibraryStore: ObservableObject {
                 }
             }
 
+            let isDarkPaper: Bool
+            switch firstPage.kind {
+            case .note(_, let theme): isDarkPaper = theme.isDark
+            case .pdf: isDarkPaper = firstPage.pdfDarkFilter
+            }
+
             for stamp in firstPage.stamps {
-                StampRenderer.draw(stamp, in: stamp.frame, context: cg)
+                StampRenderer.draw(stamp, in: stamp.frame, context: cg, onDarkPaper: isDarkPaper)
             }
 
             for stroke in firstPage.customStrokes {
-                CustomStrokeRenderer.draw(stroke, in: cg)
+                CustomStrokeRenderer.draw(stroke, in: cg, onDarkPaper: isDarkPaper)
             }
 
             let drawing = loadDrawing(for: firstPage, in: noteID)

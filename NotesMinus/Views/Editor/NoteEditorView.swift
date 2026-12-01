@@ -584,16 +584,9 @@ struct NoteEditorView: View {
                 selectedPhotoItem = nil
             }
         }
-        .fileImporter(
-            isPresented: $showingPDFAppendImporter,
-            allowedContentTypes: [.pdf],
-            allowsMultipleSelection: false
-        ) { result in
-            if case .success(let urls) = result, let url = urls.first {
-                let accessed = url.startAccessingSecurityScopedResource()
-                defer {
-                    if accessed { url.stopAccessingSecurityScopedResource() }
-                }
+        .sheet(isPresented: $showingPDFAppendImporter) {
+            PDFDocumentPickerSheet(allowsMultipleSelection: false) { urls in
+                guard let url = urls.first else { return }
                 let previousCount = pages.count
                 if let updated = store.appendPDF(from: url, to: noteID) {
                     pages = updated
@@ -602,6 +595,14 @@ struct NoteEditorView: View {
                     }
                 }
             }
+        }
+        .alert("Notice", isPresented: Binding(
+            get: { store.lastErrorMessage != nil },
+            set: { if !$0 { store.lastErrorMessage = nil } }
+        )) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text(store.lastErrorMessage ?? "")
         }
         .sheet(isPresented: $showingPagesSheet) {
             if let note {
@@ -636,7 +637,12 @@ struct NoteEditorView: View {
             }
         }
         .sheet(isPresented: $showingStampPicker) {
-            StampPickerSheet(defaultColorHex: dockState.selectedSlot.colorHex) { kind, colorHex in
+            let dark: Bool = {
+                if case .note(_, let thm)? = activePage?.kind { return thm.isDark }
+                if case .pdf? = activePage?.kind { return activePage?.pdfDarkFilter ?? false }
+                return false
+            }()
+            StampPickerSheet(defaultColorHex: dockState.selectedSlot.colorHex, onDarkPaper: dark) { kind, colorHex in
                 toolMode = .pan
                 commandProxy.addStamp(kind: kind, colorHex: colorHex)
             }

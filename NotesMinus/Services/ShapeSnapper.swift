@@ -11,7 +11,7 @@ enum ShapeSnapper {
     /// Analyzes raw stroke points and returns a clean geometric shape if the gesture matches
     /// a line, circle/oval, or rectangle; returns nil for general handwriting.
     static func recognize(points: [CGPoint]) -> RecognizedShape? {
-        guard points.count >= 4, let first = points.first, let last = points.last else {
+        guard points.count >= 6, let first = points.first, let last = points.last else {
             return nil
         }
 
@@ -22,31 +22,38 @@ enum ShapeSnapper {
         }
         let bbox = CGRect(x: minX, y: minY, width: maxX - minX, height: maxY - minY)
         let diag = hypot(bbox.width, bbox.height)
-        guard diag >= 24 else { return nil }
+        guard diag >= 42 else { return nil }
 
-        // 1. Check straight line: distance from start->end vs total arc length & max perpendicular deviation
+        // Compute arc length to reject curly/folded handwriting strokes
+        var arcLength: CGFloat = 0
+        for i in 1..<points.count {
+            arcLength += hypot(points[i].x - points[i - 1].x, points[i].y - points[i - 1].y)
+        }
+        guard arcLength >= 36 else { return nil }
+
+        // 1. Check straight line: distance from start->end vs arc length & perpendicular deviation
         let chord = hypot(last.x - first.x, last.y - first.y)
-        if chord >= 24 {
+        if chord >= 40 && (chord / arcLength) >= 0.90 {
             let maxDev = maxPerpendicularDeviation(points: points, a: first, b: last)
-            if maxDev <= max(10, chord * 0.08) {
+            if maxDev <= max(9, chord * 0.065) {
                 return .line(start: first, end: last)
             }
         }
 
         // 2. Closed shape check (start and end within reasonable closure tolerance)
         let closureDist = hypot(last.x - first.x, last.y - first.y)
-        guard closureDist <= max(36, diag * 0.30), bbox.width >= 18, bbox.height >= 18 else {
+        guard closureDist <= max(36, diag * 0.28), bbox.width >= 26, bbox.height >= 26 else {
             return nil
         }
 
         let ellipseError = normalizedEllipseFitError(points: points, in: bbox)
         let rectError = normalizedRectFitError(points: points, in: bbox)
 
-        if rectError < ellipseError && rectError < 0.16 {
+        if rectError < ellipseError && rectError < 0.15 {
             return .rectangle(rect: bbox)
         }
 
-        if ellipseError < 0.18 {
+        if ellipseError < 0.17 {
             // Snap nearly-square aspect ratios to a crisp circle
             let aspect = bbox.width / max(1, bbox.height)
             if aspect > 0.82 && aspect < 1.22 {

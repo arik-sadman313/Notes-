@@ -8,6 +8,7 @@ struct LibraryView: View {
     @EnvironmentObject private var security: SecurityManager
 
     @State private var selectedFilter: LibraryFilter? = .all
+    @State private var columnVisibility: NavigationSplitViewVisibility = .automatic
     @State private var searchText: String = ""
     @State private var sortOption: SortOption = .modifiedDesc
     @State private var navigationPath: [UUID] = []
@@ -83,7 +84,7 @@ struct LibraryView: View {
     }
 
     var body: some View {
-        NavigationSplitView {
+        NavigationSplitView(columnVisibility: $columnVisibility) {
             List(selection: $selectedFilter) {
                 Section("Library") {
                     Label("All Notes", systemImage: "doc.on.doc")
@@ -469,21 +470,26 @@ struct LibraryView: View {
         } message: {
             Text(passcodeErrorMessage ?? "")
         }
-        .fileImporter(
-            isPresented: $showingPDFImporter,
-            allowedContentTypes: [.pdf],
-            allowsMultipleSelection: true
-        ) { result in
-            if case .success(let urls) = result {
+        .sheet(isPresented: $showingPDFImporter) {
+            PDFDocumentPickerSheet(allowsMultipleSelection: true) { urls in
                 for url in urls {
-                    let accessed = url.startAccessingSecurityScopedResource()
-                    defer {
-                        if accessed { url.stopAccessingSecurityScopedResource() }
-                    }
                     if let imported = store.importPDF(from: url, folderID: currentFolderID), urls.count == 1 {
                         openNoteOnNavigationPath(imported.id)
                     }
                 }
+            }
+        }
+        .alert("Library Notice", isPresented: Binding(
+            get: { store.lastErrorMessage != nil },
+            set: { if !$0 { store.lastErrorMessage = nil } }
+        )) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text(store.lastErrorMessage ?? "")
+        }
+        .onChange(of: navigationPath) { _, newPath in
+            withAnimation(.easeInOut(duration: 0.2)) {
+                columnVisibility = newPath.isEmpty ? .automatic : .detailOnly
             }
         }
         .onAppear {
@@ -583,6 +589,7 @@ struct LibraryView: View {
 
     private func openNoteOnNavigationPath(_ id: UUID) {
         if navigationPath.last != id {
+            columnVisibility = .detailOnly
             navigationPath = [id]
         }
     }
