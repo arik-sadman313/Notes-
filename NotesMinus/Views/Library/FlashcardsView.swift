@@ -77,6 +77,7 @@ struct FlashcardDeckDetailView: View {
     @EnvironmentObject private var store: LibraryStore
 
     @State private var showingAddCard = false
+    @State private var editingCard: FlashcardItem?
     @State private var newFront = ""
     @State private var newBack = ""
     @State private var isStudying = false
@@ -132,6 +133,13 @@ struct FlashcardDeckDetailView: View {
                                 }
                                 .buttonStyle(.plain)
                             }
+                            .contentShape(Rectangle())
+                            .onTapGesture {
+                                editingCard = card
+                                newFront = card.front
+                                newBack = card.back
+                                showingAddCard = true
+                            }
                         }
                         .onDelete { offsets in
                             var updated = deck
@@ -144,6 +152,7 @@ struct FlashcardDeckDetailView: View {
                 .toolbar {
                     ToolbarItem(placement: .topBarTrailing) {
                         Button {
+                            editingCard = nil
                             newFront = ""
                             newBack = ""
                             showingAddCard = true
@@ -164,17 +173,26 @@ struct FlashcardDeckDetailView: View {
                                     .frame(minHeight: 110)
                             }
                         }
-                        .navigationTitle("New Flashcard")
+                        .navigationTitle(editingCard == nil ? "New Flashcard" : "Edit Flashcard")
                         .navigationBarTitleDisplayMode(.inline)
                         .toolbar {
                             ToolbarItem(placement: .cancellationAction) {
                                 Button("Cancel") { showingAddCard = false }
                             }
                             ToolbarItem(placement: .confirmationAction) {
-                                Button("Add") {
+                                Button(editingCard == nil ? "Add" : "Save") {
                                     var updated = deck
-                                    updated.cards.append(FlashcardItem(front: newFront.trimmingCharacters(in: .whitespacesAndNewlines), back: newBack.trimmingCharacters(in: .whitespacesAndNewlines)))
+                                    let f = newFront.trimmingCharacters(in: .whitespacesAndNewlines)
+                                    let b = newBack.trimmingCharacters(in: .whitespacesAndNewlines)
+                                    if let existing = editingCard,
+                                       let idx = updated.cards.firstIndex(where: { $0.id == existing.id }) {
+                                        updated.cards[idx].front = f
+                                        updated.cards[idx].back = b
+                                    } else {
+                                        updated.cards.append(FlashcardItem(front: f, back: b))
+                                    }
                                     store.updateDeck(updated)
+                                    editingCard = nil
                                     showingAddCard = false
                                 }
                                 .disabled(newFront.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || newBack.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)

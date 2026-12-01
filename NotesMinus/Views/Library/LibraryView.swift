@@ -13,25 +13,37 @@ struct LibraryView: View {
     @State private var sortOption: SortOption = .modifiedDesc
     @State private var navigationPath: [UUID] = []
 
-    @State private var showingNewNoteSheet = false
+    private enum LibrarySheet: Identifiable {
+        case newNote
+        case wifiImport
+        case settings
+        case coverPicker(NoteMetadata)
+        case moveNote(NoteMetadata)
+        case share(URL)
+
+        var id: String {
+            switch self {
+            case .newNote: return "newNote"
+            case .wifiImport: return "wifiImport"
+            case .settings: return "settings"
+            case .coverPicker(let n): return "cover_\(n.id.uuidString)"
+            case .moveNote(let n): return "move_\(n.id.uuidString)"
+            case .share(let u): return "share_\(u.lastPathComponent)"
+            }
+        }
+    }
+
+    @State private var activeSheet: LibrarySheet?
     @State private var showingNewMindMapAlert = false
     @State private var newMindMapTitle = ""
-    @State private var showingPDFImporter = false
-    @State private var showingWiFiImport = false
     @State private var showingNewFolderAlert = false
     @State private var newFolderName = ""
-    @State private var showingSettingsSheet = false
 
     @State private var renamingNote: NoteMetadata?
     @State private var renameNoteTitle = ""
 
     @State private var renamingFolder: Folder?
     @State private var renameFolderTitle = ""
-
-    @State private var movingNote: NoteMetadata?
-    @State private var coverPickerNote: NoteMetadata?
-    @State private var exportedPDFURL: URL?
-    @State private var showingShareSheet = false
 
     // Security & Passcode Lock
     @State private var isAuthenticatingNote = false
@@ -177,7 +189,7 @@ struct LibraryView: View {
                     }
 
                     Button {
-                        showingSettingsSheet = true
+                        activeSheet = .settings
                     } label: {
                         Label("Preferences", systemImage: "gearshape")
                     }
@@ -203,7 +215,7 @@ struct LibraryView: View {
                                     } actions: {
                                         if activeFilter != .trash {
                                             Button("Create Notebook") {
-                                                showingNewNoteSheet = true
+                                                activeSheet = .newNote
                                             }
                                             .buttonStyle(.borderedProminent)
                                         }
@@ -269,7 +281,7 @@ struct LibraryView: View {
 
                             Menu {
                                 Button {
-                                    showingNewNoteSheet = true
+                                    activeSheet = .newNote
                                 } label: {
                                     Label("New Notebook", systemImage: "note.text.badge.plus")
                                 }
@@ -282,13 +294,13 @@ struct LibraryView: View {
                                 }
 
                                 Button {
-                                    showingPDFImporter = true
+                                    presentPDFImporter()
                                 } label: {
                                     Label("Import PDF", systemImage: "doc.badge.plus")
                                 }
 
                                 Button {
-                                    showingWiFiImport = true
+                                    activeSheet = .wifiImport
                                 } label: {
                                     Label("Import via Wi-Fi (PC)", systemImage: "wifi")
                                 }
@@ -297,7 +309,7 @@ struct LibraryView: View {
                             }
 
                             Button {
-                                showingSettingsSheet = true
+                                activeSheet = .settings
                             } label: {
                                 Image(systemName: "gearshape")
                             }
@@ -314,46 +326,47 @@ struct LibraryView: View {
                 }
             }
         }
-        .sheet(isPresented: $showingNewNoteSheet) {
-            NewNoteSheet(
-                folders: store.index.folders,
-                initialFolderID: currentFolderID,
-                defaultTemplate: store.preferences.defaultTemplate,
-                defaultTheme: store.preferences.defaultTheme,
-                defaultOrientation: store.preferences.defaultOrientation
-            ) { title, folderID, template, theme, orientation in
-                let created = store.createNote(
-                    title: title,
-                    folderID: folderID,
-                    template: template,
-                    theme: theme,
-                    orientation: orientation
-                )
-                openNoteOnNavigationPath(created.id)
-            }
-        }
-        .sheet(isPresented: $showingWiFiImport) {
-            WiFiImportSheet(targetFolderID: currentFolderID)
-        }
-        .sheet(isPresented: $showingSettingsSheet) {
-            SettingsSheet(store: store, security: security)
-        }
-        .sheet(item: $coverPickerNote) { note in
-            CoverPickerSheet(note: note) { chosenCover in
-                store.setCover(chosenCover, for: note.id)
-            }
-        }
-        .sheet(item: $movingNote) { note in
-            MoveToFolderSheet(
-                note: note,
-                folders: store.index.folders
-            ) { targetFolder in
-                store.moveNote(id: note.id, toFolder: targetFolder)
-            }
-        }
-        .sheet(isPresented: $showingShareSheet) {
-            if let exportedPDFURL {
-                ActivityShareSheet(items: [exportedPDFURL])
+        .sheet(item: $activeSheet) { sheet in
+            switch sheet {
+            case .newNote:
+                NewNoteSheet(
+                    folders: store.index.folders,
+                    initialFolderID: currentFolderID,
+                    defaultTemplate: store.preferences.defaultTemplate,
+                    defaultTheme: store.preferences.defaultTheme,
+                    defaultOrientation: store.preferences.defaultOrientation
+                ) { title, folderID, template, theme, orientation in
+                    let created = store.createNote(
+                        title: title,
+                        folderID: folderID,
+                        template: template,
+                        theme: theme,
+                        orientation: orientation
+                    )
+                    openNoteOnNavigationPath(created.id)
+                }
+
+            case .wifiImport:
+                WiFiImportSheet(targetFolderID: currentFolderID)
+
+            case .settings:
+                SettingsSheet(store: store, security: security)
+
+            case .coverPicker(let note):
+                CoverPickerSheet(note: note) { chosenCover in
+                    store.setCover(chosenCover, for: note.id)
+                }
+
+            case .moveNote(let note):
+                MoveToFolderSheet(
+                    note: note,
+                    folders: store.index.folders
+                ) { targetFolder in
+                    store.moveNote(id: note.id, toFolder: targetFolder)
+                }
+
+            case .share(let url):
+                ActivityShareSheet(items: [url])
             }
         }
         .alert("New Mind Map", isPresented: $showingNewMindMapAlert) {
@@ -470,15 +483,6 @@ struct LibraryView: View {
         } message: {
             Text(passcodeErrorMessage ?? "")
         }
-        .sheet(isPresented: $showingPDFImporter) {
-            PDFDocumentPickerSheet(allowsMultipleSelection: true) { urls in
-                for url in urls {
-                    if let imported = store.importPDF(from: url, folderID: currentFolderID), urls.count == 1 {
-                        openNoteOnNavigationPath(imported.id)
-                    }
-                }
-            }
-        }
         .alert("Library Notice", isPresented: Binding(
             get: { store.lastErrorMessage != nil },
             set: { if !$0 { store.lastErrorMessage = nil } }
@@ -507,6 +511,17 @@ struct LibraryView: View {
         pendingOpenNoteID = nil
     }
 
+    private func presentPDFImporter() {
+        let folderID = currentFolderID
+        NativeDocumentPicker.presentPDFPicker(allowsMultipleSelection: true) { urls in
+            for url in urls {
+                if let imported = store.importPDF(from: url, folderID: folderID), urls.count == 1 {
+                    openNoteOnNavigationPath(imported.id)
+                }
+            }
+        }
+    }
+
     private var quickActionStrip: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 12) {
@@ -516,7 +531,7 @@ struct LibraryView: View {
                     systemImage: "note.text.badge.plus",
                     tint: .blue
                 ) {
-                    showingNewNoteSheet = true
+                    activeSheet = .newNote
                 }
 
                 QuickActionTile(
@@ -525,7 +540,7 @@ struct LibraryView: View {
                     systemImage: "doc.badge.plus",
                     tint: .orange
                 ) {
-                    showingPDFImporter = true
+                    presentPDFImporter()
                 }
 
                 QuickActionTile(
@@ -544,7 +559,7 @@ struct LibraryView: View {
                     systemImage: "wifi",
                     tint: .green
                 ) {
-                    showingWiFiImport = true
+                    activeSheet = .wifiImport
                 }
 
                 QuickActionTile(
@@ -667,7 +682,7 @@ struct LibraryView: View {
         }
 
         Button {
-            coverPickerNote = note
+            activeSheet = .coverPicker(note)
         } label: {
             Label("Change Cover", systemImage: "book.closed")
         }
@@ -686,7 +701,7 @@ struct LibraryView: View {
         }
 
         Button {
-            movingNote = note
+            activeSheet = .moveNote(note)
         } label: {
             Label("Move to Folder", systemImage: "folder")
         }
@@ -701,8 +716,7 @@ struct LibraryView: View {
             Button {
                 let pages = store.loadPages(for: note.id)
                 if let url = PDFExporter.exportPDF(note: note, pages: pages, store: store) {
-                    exportedPDFURL = url
-                    showingShareSheet = true
+                    activeSheet = .share(url)
                 }
             } label: {
                 Label("Export PDF", systemImage: "square.and.arrow.up")
@@ -711,8 +725,7 @@ struct LibraryView: View {
             Button {
                 let root = store.loadMindMap(for: note.id)
                 if let url = PDFExporter.exportMindMapPDF(title: note.title, root: root) {
-                    exportedPDFURL = url
-                    showingShareSheet = true
+                    activeSheet = .share(url)
                 }
             } label: {
                 Label("Export Mind Map PDF", systemImage: "square.and.arrow.up")

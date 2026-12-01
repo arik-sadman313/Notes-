@@ -307,44 +307,88 @@ enum PaperTemplateRenderer {
 enum PDFPageRenderer {
     private static let renderLock = NSLock()
 
-    static func draw(pdfPage: PDFPage, in rect: CGRect, context cg: CGContext, darkFilter: Bool = false) {
+    /// Thread-safe pure CoreGraphics PDF page drawer safe for CATiledLayer background threads.
+    static func drawCGPDFPage(
+        _ cgPage: CGPDFPage,
+        visualSize: CGSize,
+        pageTransform: CGAffineTransform,
+        in pageRect: CGRect,
+        tileClipRect: CGRect,
+        context cg: CGContext,
+        darkFilter: Bool
+    ) {
         renderLock.lock()
         defer { renderLock.unlock() }
 
-        let pageBox = pdfPage.bounds(for: .cropBox)
-        let isRotated = (pdfPage.rotation % 180) != 0
-        let visualW = max(1, isRotated ? pageBox.height : pageBox.width)
-        let visualH = max(1, isRotated ? pageBox.width : pageBox.height)
-        let scale = min(rect.width / visualW, rect.height / visualH)
-        let drawW = visualW * scale
-        let drawH = visualH * scale
-        let tx = rect.minX + (rect.width - drawW) * 0.5
-        let ty = rect.maxY - (rect.height - drawH) * 0.5
+        let visW = max(1, visualSize.width)
+        let visH = max(1, visualSize.height)
+        let scale = min(pageRect.width / visW, pageRect.height / visH)
+        let drawW = visW * scale
+        let drawH = visH * scale
+        let tx = pageRect.minX + (pageRect.width - drawW) * 0.5
+        let ty = pageRect.maxY - (pageRect.height - drawH) * 0.5
 
         cg.saveGState()
-        cg.clip(to: rect)
+        cg.setFillColor(UIColor.white.cgColor)
+        cg.fill(tileClipRect)
+        cg.clip(to: tileClipRect)
         cg.translateBy(x: tx, y: ty)
         cg.scaleBy(x: scale, y: -scale)
-        cg.concatenate(pdfPage.transform(for: .cropBox))
-        if let cgPage = pdfPage.pageRef {
-            cg.drawPDFPage(cgPage)
-        } else {
-            // Fallback without transform concatenation if pageRef unavailable
-            cg.restoreGState()
-            cg.saveGState()
-            cg.clip(to: rect)
-            cg.translateBy(x: tx, y: ty)
-            cg.scaleBy(x: scale, y: -scale)
-            pdfPage.draw(with: .cropBox, to: cg)
-        }
+        cg.concatenate(pageTransform)
+        cg.drawPDFPage(cgPage)
         cg.restoreGState()
 
         if darkFilter {
             cg.saveGState()
             cg.setBlendMode(.difference)
-            UIColor(white: 0.90, alpha: 1.0).setFill()
-            cg.fill(rect)
+            cg.setFillColor(UIColor(white: 0.90, alpha: 1.0).cgColor)
+            cg.fill(tileClipRect)
             cg.restoreGState()
+        }
+    }
+
+    static func draw(pdfPage: PDFPage, in rect: CGRect, context cg: CGContext, darkFilter: Bool = false) {
+        let pageBox = pdfPage.bounds(for: .cropBox)
+        let isRotated = (pdfPage.rotation % 180) != 0
+        let visualSize = CGSize(
+            width: max(1, isRotated ? pageBox.height : pageBox.width),
+            height: max(1, isRotated ? pageBox.width : pageBox.height)
+        )
+        let pageTransform = pdfPage.transform(for: .cropBox)
+
+        if let cgPage = pdfPage.pageRef {
+            drawCGPDFPage(
+                cgPage,
+                visualSize: visualSize,
+                pageTransform: pageTransform,
+                in: rect,
+                tileClipRect: rect,
+                context: cg,
+                darkFilter: darkFilter
+            )
+        } else {
+            renderLock.lock()
+            defer { renderLock.unlock() }
+            let scale = min(rect.width / visualSize.width, rect.height / visualSize.height)
+            let drawW = visualSize.width * scale
+            let drawH = visualSize.height * scale
+            let tx = rect.minX + (rect.width - drawW) * 0.5
+            let ty = rect.maxY - (rect.height - drawH) * 0.5
+
+            cg.saveGState()
+            cg.clip(to: rect)
+            cg.translateBy(x: tx, y: ty)
+            cg.scaleBy(x: scale, y: -scale)
+            pdfPage.draw(with: .cropBox, to: cg)
+            cg.restoreGState()
+
+            if darkFilter {
+                cg.saveGState()
+                cg.setBlendMode(.difference)
+                UIColor(white: 0.90, alpha: 1.0).setFill()
+                cg.fill(rect)
+                cg.restoreGState()
+            }
         }
     }
 }
@@ -737,9 +781,32 @@ enum CustomStrokeRenderer {
         cg.strokePath()
     }
 
+    private static func resamplePolyline(_ points: [CGPoint], step: CGFloat = 4.0) -> [CGPoint] {
+        guard points.count >= 2 else { return points }
+        var out: [CGPoint] = [points[0]]
+        for i in 1..<points.count {
+            let a = out.last!
+            let b = points[i]
+            let dist = hypot(b.x - a.x, b.y - a.y)
+            if dist >= step {
+                let count = Int(floor(dist / step))
+                for s in 1...count {
+                    let t = CGFloat(s) / CGFloat(count + 1)
+                    out.append(CGPoint(x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t))
+                }
+                out.append(b)
+            }
+        }
+        if let last = points.last, let prev = out.last, hypot(last.x - prev.x, last.y - prev.y) > 0.5 {
+            out.append(last)
+        }
+        return out
+    }
+
     private static func smoothPolyline(_ points: [CGPoint]) -> [CGPoint] {
-        guard points.count >= 4 else { return points }
-        var smoothed = points
+        let uniform = resamplePolyline(points, step: 4.0)
+        guard uniform.count >= 4 else { return uniform }
+        var smoothed = uniform
         for _ in 0..<2 {
             var next = [smoothed[0]]
             for i in 1..<(smoothed.count - 1) {

@@ -17,6 +17,7 @@ struct NotebookCanvasView: UIViewControllerRepresentable {
     @Binding var canRedo: Bool
     @Binding var scrollToPageIndex: Int?
     var zoomPercent: Binding<Int>? = nil
+    var selectedAnnotation: Binding<SelectedAnnotationInfo?>? = nil
     var scrollDirection: ScrollDirectionMode = .vertical
     var isBottomDockVisible: Bool = true
     let store: LibraryStore
@@ -96,6 +97,12 @@ struct NotebookCanvasView: UIViewControllerRepresentable {
             }
         }
 
+        func canvasController(_ controller: NotebookCanvasViewController, didSelectAnnotation info: SelectedAnnotationInfo?) {
+            DispatchQueue.main.async {
+                self.parent.selectedAnnotation?.wrappedValue = info
+            }
+        }
+
         func canvasControllerDidFinishPlacingTextBox(_ controller: NotebookCanvasViewController) {
             DispatchQueue.main.async {
                 if self.parent.toolMode == .text {
@@ -169,6 +176,26 @@ final class CanvasCommandProxy: ObservableObject {
     func clearActivePage() {
         controller?.clearActivePage()
     }
+
+    func deleteSelected() {
+        controller?.deleteSelectedAnnotation()
+    }
+
+    func duplicateSelected() {
+        controller?.duplicateSelectedAnnotation()
+    }
+
+    func recolorSelected(_ hex: String) {
+        controller?.recolorSelectedAnnotation(hex: hex)
+    }
+
+    func editSelectedText() {
+        controller?.editSelectedTextBox()
+    }
+
+    func clearSelection() {
+        controller?.clearAnnotationSelection()
+    }
 }
 
 @MainActor
@@ -177,9 +204,41 @@ protocol NotebookCanvasViewControllerDelegate: AnyObject {
     func canvasController(_ controller: NotebookCanvasViewController, didChangeActivePage index: Int)
     func canvasController(_ controller: NotebookCanvasViewController, didUpdateUndoState canUndo: Bool, canRedo: Bool)
     func canvasController(_ controller: NotebookCanvasViewController, didChangeZoomPercent percent: Int)
+    func canvasController(_ controller: NotebookCanvasViewController, didSelectAnnotation info: SelectedAnnotationInfo?)
     func canvasControllerDidFinishPlacingTextBox(_ controller: NotebookCanvasViewController)
     func canvasControllerDidRequestReturnToPen(_ controller: NotebookCanvasViewController)
     func canvasControllerDidToggleEraserByPencilDoubleTap(_ controller: NotebookCanvasViewController)
+}
+
+// MARK: - Touch-Friendly Canvas ScrollView
+
+final class CanvasScrollView: UIScrollView {
+    override func touchesShouldCancel(in view: UIView) -> Bool {
+        var cursor: UIView? = view
+        while let v = cursor, v !== self {
+            if v is UIControl || v is AnnotationStampView || v is AnnotationImageView || v is AnnotationTextBoxView {
+                return false
+            }
+            cursor = v.superview
+        }
+        return super.touchesShouldCancel(in: view)
+    }
+
+    override func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+        if gestureRecognizer === panGestureRecognizer, gestureRecognizer.numberOfTouches == 1 {
+            let loc = gestureRecognizer.location(in: self)
+            if let hit = hitTest(loc, with: nil) {
+                var cursor: UIView? = hit
+                while let v = cursor, v !== self {
+                    if v is AnnotationStampView || v is AnnotationImageView || v is AnnotationTextBoxView || v is UIControl {
+                        return false
+                    }
+                    cursor = v.superview
+                }
+            }
+        }
+        return super.gestureRecognizerShouldBegin(gestureRecognizer)
+    }
 }
 
 // MARK: - View Controller
@@ -190,7 +249,7 @@ final class NotebookCanvasViewController: UIViewController, UIScrollViewDelegate
     private let noteID: UUID
     private let store: LibraryStore
 
-    private let scrollView = UIScrollView()
+    private let scrollView = CanvasScrollView()
     private let contentView = UIView()
     private var toolPicker: PKToolPicker?
 
@@ -536,6 +595,11 @@ final class NotebookCanvasViewController: UIViewController, UIScrollViewDelegate
             self?.notifyUndoState()
         }
 
+        container.onSelectionChanged = { [weak self] info in
+            guard let self else { return }
+            self.delegate?.canvasController(self, didSelectAnnotation: info)
+        }
+
         container.onTextBoxPlaced = { [weak self] in
             guard let self else { return }
             self.delegate?.canvasControllerDidFinishPlacingTextBox(self)
@@ -682,6 +746,26 @@ final class NotebookCanvasViewController: UIViewController, UIScrollViewDelegate
     func addStampOnActivePage(kind: StampKind, colorHex: String) {
         guard let container = ensureActivePageMounted() else { return }
         container.addStampAnnotation(kind: kind, colorHex: colorHex)
+    }
+
+    func deleteSelectedAnnotation() {
+        mountedPages.values.forEach { $0.deleteSelectedAnnotation() }
+    }
+
+    func duplicateSelectedAnnotation() {
+        mountedPages.values.forEach { $0.duplicateSelectedAnnotation() }
+    }
+
+    func recolorSelectedAnnotation(hex: String) {
+        mountedPages.values.forEach { $0.recolorSelectedAnnotation(hex: hex) }
+    }
+
+    func editSelectedTextBox() {
+        mountedPages.values.forEach { $0.editSelectedTextBox() }
+    }
+
+    func clearAnnotationSelection() {
+        mountedPages.values.forEach { $0.clearSelection() }
     }
 
     func setAllRevealersOnActivePage(revealed: Bool) {

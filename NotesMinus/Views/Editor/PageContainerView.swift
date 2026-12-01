@@ -29,11 +29,26 @@ struct PageSnapshot: Equatable {
     }
 }
 
+struct SelectedAnnotationInfo: Equatable {
+    var id: UUID
+    var title: String
+    var supportsColor: Bool
+    var colorHex: String?
+    var isTextBox: Bool
+}
+
 // MARK: - Pass-Through Annotation Layer
 
 final class PassThroughAnnotationView: UIView {
     var isTextCreationActive = false
     var isDrawModeActive = true
+
+    override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
+        if isTextCreationActive {
+            return bounds.contains(point)
+        }
+        return bounds.insetBy(dx: -26, dy: -26).contains(point)
+    }
 
     override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
         if isTextCreationActive {
@@ -98,7 +113,11 @@ final class RightNoteMarginUIView: UIView {
 }
 
 final class TiledPDFPageUIView: UIView {
-    private let pdfPage: PDFPage
+    private let cgPage: CGPDFPage?
+    private let visualSize: CGSize
+    private let pageTransform: CGAffineTransform
+    private let fallbackPage: PDFPage
+
     var darkFilter: Bool {
         didSet {
             if darkFilter != oldValue {
@@ -112,10 +131,20 @@ final class TiledPDFPageUIView: UIView {
     }
 
     init(frame: CGRect, pdfPage: PDFPage, darkFilter: Bool) {
-        self.pdfPage = pdfPage
+        self.fallbackPage = pdfPage
+        self.cgPage = pdfPage.pageRef
+        let box = pdfPage.bounds(for: .cropBox)
+        let isRotated = (pdfPage.rotation % 180) != 0
+        self.visualSize = CGSize(
+            width: max(1, isRotated ? box.height : box.width),
+            height: max(1, isRotated ? box.width : box.height)
+        )
+        self.pageTransform = pdfPage.transform(for: .cropBox)
         self.darkFilter = darkFilter
         super.init(frame: frame)
         backgroundColor = .white
+        isOpaque = true
+        contentMode = .redraw
         if let tiledLayer = layer as? CATiledLayer {
             tiledLayer.levelsOfDetail = 4
             tiledLayer.levelsOfDetailBias = 3
@@ -127,11 +156,28 @@ final class TiledPDFPageUIView: UIView {
         fatalError("init(coder:) has not been implemented")
     }
 
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        if let scale = window?.screen.scale {
+            contentScaleFactor = scale
+        }
+    }
+
     override func draw(_ rect: CGRect) {
         guard let cg = UIGraphicsGetCurrentContext() else { return }
-        cg.setFillColor(UIColor.white.cgColor)
-        cg.fill(rect)
-        PDFPageRenderer.draw(pdfPage: pdfPage, in: bounds, context: cg, darkFilter: darkFilter)
+        if let cgPage {
+            PDFPageRenderer.drawCGPDFPage(
+                cgPage,
+                visualSize: visualSize,
+                pageTransform: pageTransform,
+                in: bounds,
+                tileClipRect: rect,
+                context: cg,
+                darkFilter: darkFilter
+            )
+        } else {
+            PDFPageRenderer.draw(pdfPage: fallbackPage, in: bounds, context: cg, darkFilter: darkFilter)
+        }
     }
 }
 
@@ -144,23 +190,31 @@ final class PassiveStrokeTrackerRecognizer: UIGestureRecognizer {
     var didHoldAtEnd: Bool = false
     var onEraserMove: ((CGPoint) -> Void)?
 
+    private var trackedTouch: UITouch?
     private var anchorPoint: CGPoint?
     private var lastMovedTimestamp: TimeInterval = 0
 
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
-        guard (event.allTouches?.count ?? touches.count) == 1,
-              let touch = touches.first else {
+        let all = event.allTouches ?? touches
+        let pencilTouch = all.first(where: { $0.type == .pencil })
+        let chosen: UITouch?
+        if let pencilTouch {
+            chosen = pencilTouch
+        } else if allowsFingerInput && all.count == 1, let single = touches.first {
+            chosen = single
+        } else {
+            chosen = nil
+        }
+
+        guard let touch = chosen else {
+            trackedTouch = nil
             trackedPoints.removeAll()
             didHoldAtEnd = false
             state = .failed
             return
         }
-        if !allowsFingerInput && touch.type != .pencil {
-            trackedPoints.removeAll()
-            didHoldAtEnd = false
-            state = .failed
-            return
-        }
+
+        trackedTouch = touch
         let loc = touch.location(in: view)
         trackedPoints = [loc]
         anchorPoint = loc
@@ -173,13 +227,19 @@ final class PassiveStrokeTrackerRecognizer: UIGestureRecognizer {
     }
 
     override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent) {
-        guard (event.allTouches?.count ?? touches.count) == 1,
-              let touch = touches.first else {
+        guard let touch = trackedTouch else {
+            state = .failed
+            return
+        }
+        if touch.type != .pencil && (event.allTouches?.count ?? 1) > 1 {
+            trackedTouch = nil
             trackedPoints.removeAll()
             didHoldAtEnd = false
             state = .failed
             return
         }
+        guard touches.contains(touch) else { return }
+
         let now = Date().timeIntervalSinceReferenceDate
         let coalesced = event.coalescedTouches(for: touch) ?? [touch]
         for item in coalesced {
@@ -202,19 +262,24 @@ final class PassiveStrokeTrackerRecognizer: UIGestureRecognizer {
     }
 
     override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent) {
-        if let touch = touches.first {
+        if let touch = trackedTouch, touches.contains(touch) {
             let loc = touch.location(in: view)
             trackedPoints.append(loc)
             if isEraserMode {
                 onEraserMove?(loc)
             }
+            let dwell = Date().timeIntervalSinceReferenceDate - lastMovedTimestamp
+            didHoldAtEnd = (dwell >= 0.28)
         }
-        let dwell = Date().timeIntervalSinceReferenceDate - lastMovedTimestamp
-        didHoldAtEnd = (dwell >= 0.28)
+        trackedTouch = nil
         state = .failed // Never block PKCanvasView's own touches
     }
 
     override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent) {
+        if let touch = trackedTouch, !touches.contains(touch) {
+            return
+        }
+        trackedTouch = nil
         trackedPoints.removeAll()
         didHoldAtEnd = false
         state = .failed
@@ -223,7 +288,7 @@ final class PassiveStrokeTrackerRecognizer: UIGestureRecognizer {
 
 // MARK: - Vector Overlay (Custom Line Pens, Vanish Laser & Revealers)
 
-final class CustomInkOverlayView: UIView {
+final class CustomInkOverlayView: UIView, UIGestureRecognizerDelegate {
     var customStrokes: [CustomStrokeAnnotation] = [] { didSet { setNeedsDisplay() } }
     var revealers: [RevealerAnnotation] = [] { didSet { setNeedsDisplay() } }
 
@@ -251,8 +316,18 @@ final class CustomInkOverlayView: UIView {
     private lazy var longPressRecognizer: UILongPressGestureRecognizer = {
         let lp = UILongPressGestureRecognizer(target: self, action: #selector(handleLongPress(_:)))
         lp.minimumPressDuration = 0.55
+        lp.cancelsTouchesInView = false
+        lp.delegate = self
         return lp
     }()
+
+    override func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+        if gestureRecognizer === longPressRecognizer {
+            let loc = gestureRecognizer.location(in: self)
+            return revealerIndex(at: loc) != nil
+        }
+        return true
+    }
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -303,14 +378,21 @@ final class CustomInkOverlayView: UIView {
         return didErase
     }
 
-    private func isValidTouch(_ touch: UITouch, event: UIEvent?) -> Bool {
-        if (event?.allTouches?.count ?? 1) > 1 {
-            return false
+    private func preferredDrawingTouch(from touches: Set<UITouch>, event: UIEvent?) -> UITouch? {
+        let all = event?.allTouches ?? touches
+        if let pencil = all.first(where: { $0.type == .pencil }) {
+            return pencil
         }
+        // Only treat multi-finger non-pencil touches as a pinch/pan cancellation
+        let activeFingers = all.filter { $0.phase != .ended && $0.phase != .cancelled }
+        if activeFingers.count > 1 {
+            return nil
+        }
+        guard let touch = touches.first else { return nil }
         if !allowsFingerDrawing && touch.type != .pencil && activeSlot.kind != .revealer {
-            return false
+            return nil
         }
-        return true
+        return touch
     }
 
     private func cancelActiveGesture() {
@@ -322,26 +404,23 @@ final class CustomInkOverlayView: UIView {
     }
 
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
-        guard (event?.allTouches?.count ?? touches.count) == 1,
-              let touch = touches.first else {
-            cancelActiveGesture()
-            return
-        }
-        let loc = touch.location(in: self)
-
         if !isDrawModeActive {
-            if let idx = revealerIndex(at: loc) {
-                revealers[idx].isRevealed.toggle()
-                onRevealersChanged?(revealers)
-                setNeedsDisplay()
+            if let touch = touches.first {
+                let loc = touch.location(in: self)
+                if let idx = revealerIndex(at: loc) {
+                    revealers[idx].isRevealed.toggle()
+                    onRevealersChanged?(revealers)
+                    setNeedsDisplay()
+                }
             }
             return
         }
 
-        guard isValidTouch(touch, event: event) else {
+        guard let touch = preferredDrawingTouch(from: touches, event: event) else {
             cancelActiveGesture()
             return
         }
+        let loc = touch.location(in: self)
         activeTouch = touch
 
         if activeSlot.kind == .revealer {
@@ -375,12 +454,16 @@ final class CustomInkOverlayView: UIView {
     }
 
     override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent?) {
-        guard (event?.allTouches?.count ?? touches.count) == 1,
-              let activeTouch,
-              touches.contains(activeTouch) else {
-            cancelActiveGesture()
-            return
+        guard let activeTouch else { return }
+        // If Apple Pencil isn't being used, cancel on 2+ simultaneous fingers for pinch/pan
+        if activeTouch.type != .pencil {
+            let activeFingers = (event?.allTouches ?? touches).filter { $0.phase != .ended && $0.phase != .cancelled }
+            if activeFingers.count > 1 {
+                cancelActiveGesture()
+                return
+            }
         }
+        guard touches.contains(activeTouch) else { return }
         let loc = activeTouch.location(in: self)
         let now = Date().timeIntervalSinceReferenceDate
 
@@ -478,6 +561,14 @@ final class CustomInkOverlayView: UIView {
     }
 
     override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) {
+        if let activeTouch, !touches.contains(activeTouch) {
+            return
+        }
+        if let style = activeSlot.kind.customStrokeStyle, activePoints.count >= 4 {
+            let committed = makeCommittedCustomStroke(style: style, rawPoints: activePoints, didHoldAtEnd: false)
+            customStrokes.append(committed)
+            onCustomStrokesChanged?(customStrokes)
+        }
         cancelActiveGesture()
         if activeSlot.kind == .vanishLaser {
             scheduleLaserFade()
@@ -1232,11 +1323,35 @@ final class AnnotationTextBoxView: UIView, UITextViewDelegate {
     }
 
     private func setupGestures() {
+        let tap = UITapGestureRecognizer(target: self, action: #selector(handleTap))
+        addGestureRecognizer(tap)
+
+        let doubleTap = UITapGestureRecognizer(target: self, action: #selector(handleDoubleTap))
+        doubleTap.numberOfTapsRequired = 2
+        addGestureRecognizer(doubleTap)
+        tap.require(toFail: doubleTap)
+
+        let bodyPan = UIPanGestureRecognizer(target: self, action: #selector(handleDrag(_:)))
+        addGestureRecognizer(bodyPan)
+
         let dragPan = UIPanGestureRecognizer(target: self, action: #selector(handleDrag(_:)))
         dragHandle.addGestureRecognizer(dragPan)
 
         let resizePan = UIPanGestureRecognizer(target: self, action: #selector(handleResize(_:)))
         resizeHandle.addGestureRecognizer(resizePan)
+        bodyPan.require(toFail: resizePan)
+    }
+
+    @objc private func handleTap() {
+        if isSelected {
+            beginEditing()
+        } else {
+            onSelect?(model.id)
+        }
+    }
+
+    @objc private func handleDoubleTap() {
+        beginEditing()
     }
 
     override func layoutSubviews() {
@@ -1252,11 +1367,16 @@ final class AnnotationTextBoxView: UIView, UITextViewDelegate {
         dragHandle.isHidden = !isSelected
         resizeHandle.isHidden = !isSelected
         deleteButton.isHidden = !isSelected
+        if !isSelected && textView.isFirstResponder {
+            textView.resignFirstResponder()
+        }
+        textView.isUserInteractionEnabled = isSelected
         updateBackgroundAppearance()
     }
 
     func beginEditing() {
         onSelect?(model.id)
+        textView.isUserInteractionEnabled = true
         textView.becomeFirstResponder()
     }
 
@@ -1452,6 +1572,7 @@ final class PageContainerView: UIView, PKCanvasViewDelegate, UIGestureRecognizer
     var onSnapshotMutated: (() -> Void)?
     var onUndoStateChanged: (() -> Void)?
     var onTextBoxPlaced: (() -> Void)?
+    var onSelectionChanged: ((SelectedAnnotationInfo?) -> Void)?
 
     var canUndoPage: Bool { !undoStack.isEmpty }
     var canRedoPage: Bool { !redoStack.isEmpty }
@@ -2010,6 +2131,129 @@ final class PageContainerView: UIView, PKCanvasViewDelegate, UIGestureRecognizer
         for (key, view) in imageViews { view.isSelected = (key == id) }
         for (key, view) in stampViews { view.isSelected = (key == id) }
         for (key, view) in textBoxViews { view.isSelected = (key == id) }
+
+        if let id {
+            if let txt = page.textBoxes.first(where: { $0.id == id }) {
+                onSelectionChanged?(SelectedAnnotationInfo(
+                    id: id,
+                    title: txt.backgroundHex != nil ? "Sticky Note" : "Text Box",
+                    supportsColor: true,
+                    colorHex: txt.colorHex,
+                    isTextBox: true
+                ))
+                return
+            }
+            if let st = page.stamps.first(where: { $0.id == id }) {
+                onSelectionChanged?(SelectedAnnotationInfo(
+                    id: id,
+                    title: st.kind.displayName,
+                    supportsColor: true,
+                    colorHex: st.colorHex,
+                    isTextBox: false
+                ))
+                return
+            }
+            if page.images.contains(where: { $0.id == id }) {
+                onSelectionChanged?(SelectedAnnotationInfo(
+                    id: id,
+                    title: "Image",
+                    supportsColor: false,
+                    colorHex: nil,
+                    isTextBox: false
+                ))
+                return
+            }
+        }
+        onSelectionChanged?(nil)
+    }
+
+    func clearSelection() {
+        endEditing(true)
+        selectAnnotation(nil)
+    }
+
+    func editSelectedTextBox() {
+        guard let id = selectedAnnotationID, let tv = textBoxViews[id] else { return }
+        tv.beginEditing()
+    }
+
+    func deleteSelectedAnnotation() {
+        guard let id = selectedAnnotationID else { return }
+        let previous = lastCommittedSnapshot
+        page.images.removeAll { $0.id == id }
+        page.stamps.removeAll { $0.id == id }
+        page.textBoxes.removeAll { $0.id == id }
+        selectedAnnotationID = nil
+        pushUndoSnapshot(previous)
+        rebuildAnnotations()
+        onAnnotationsChanged?(page)
+        onSelectionChanged?(nil)
+    }
+
+    func duplicateSelectedAnnotation() {
+        guard let id = selectedAnnotationID else { return }
+        let previous = lastCommittedSnapshot
+        var newID: UUID?
+        if let src = page.textBoxes.first(where: { $0.id == id }) {
+            let copy = TextBoxAnnotation(
+                text: src.text,
+                x: min(bounds.width - src.width, src.x + 24),
+                y: min(bounds.height - src.height, src.y + 24),
+                width: src.width,
+                height: src.height,
+                fontSize: src.fontSize,
+                colorHex: src.colorHex,
+                isBold: src.isBold,
+                backgroundHex: src.backgroundHex
+            )
+            page.textBoxes.append(copy)
+            newID = copy.id
+        } else if let src = page.stamps.first(where: { $0.id == id }) {
+            let copy = StampAnnotation(
+                kind: src.kind,
+                x: min(bounds.width - src.width, src.x + 24),
+                y: min(bounds.height - src.height, src.y + 24),
+                width: src.width,
+                height: src.height,
+                colorHex: src.colorHex,
+                lineWidth: src.lineWidth
+            )
+            page.stamps.append(copy)
+            newID = copy.id
+        } else if let src = page.images.first(where: { $0.id == id }) {
+            let copy = ImageAnnotation(
+                filename: src.filename,
+                x: min(bounds.width - src.width, src.x + 24),
+                y: min(bounds.height - src.height, src.y + 24),
+                width: src.width,
+                height: src.height
+            )
+            page.images.append(copy)
+            newID = copy.id
+        }
+        guard let newID else { return }
+        pushUndoSnapshot(previous)
+        rebuildAnnotations()
+        selectAnnotation(newID)
+        onAnnotationsChanged?(page)
+    }
+
+    func recolorSelectedAnnotation(hex: String) {
+        guard let id = selectedAnnotationID else { return }
+        let previous = lastCommittedSnapshot
+        if let idx = page.stamps.firstIndex(where: { $0.id == id }) {
+            page.stamps[idx].colorHex = hex
+            pushUndoSnapshot(previous)
+            rebuildAnnotations()
+            selectAnnotation(id)
+            onAnnotationsChanged?(page)
+        } else if let idx = page.textBoxes.firstIndex(where: { $0.id == id }) {
+            page.textBoxes[idx].colorHex = hex
+            pushUndoSnapshot(previous)
+            rebuildAnnotations()
+            selectAnnotation(id)
+            onAnnotationsChanged?(page)
+        }
     }
 
     // MARK: - PKCanvasViewDelegate + Auto-Shape Snap + Undo Capture

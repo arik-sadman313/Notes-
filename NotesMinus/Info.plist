@@ -32,11 +32,13 @@
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
-	<string>2.1.0</string>
+	<string>2.2.0</string>
 	<key>CFBundleVersion</key>
-	<string>5</string>
+	<string>6</string>
 	<key>LSSupportsOpeningDocumentsInPlace</key>
 	<true/>
+	<key>NSCameraUsageDescription</key>
+	<string>Notes- uses the camera so you can take photos of documents or whiteboards and insert them into your notes.</string>
 	<key>NSFaceIDUsageDescription</key>
 	<string>Notes- uses Face ID to unlock password-protected notebooks and PDFs.</string>
 	<key>NSLocalNetworkUsageDescription</key>

@@ -25,21 +25,37 @@ struct NoteEditorView: View {
     @State private var canRedo: Bool = false
     @State private var zoomPercent: Int = 100
     @State private var scrollToPageIndex: Int?
+    @State private var selectedAnnotation: SelectedAnnotationInfo?
 
-    @State private var showingPagesSheet = false
-    @State private var showingOutlineSearchSheet = false
-    @State private var showingTemplateSheet = false
-    @State private var showingSplitPickerSheet = false
-    @State private var showingStampPicker = false
+    private enum EditorSheet: Identifiable {
+        case pages
+        case outlineSearch
+        case templatePicker
+        case stampPicker
+        case splitPicker
+        case camera
+        case share(URL)
+
+        var id: String {
+            switch self {
+            case .pages: return "pages"
+            case .outlineSearch: return "outlineSearch"
+            case .templatePicker: return "templatePicker"
+            case .stampPicker: return "stampPicker"
+            case .splitPicker: return "splitPicker"
+            case .camera: return "camera"
+            case .share(let u): return "share_\(u.lastPathComponent)"
+            }
+        }
+    }
+
+    @State private var activeSheet: EditorSheet?
     @State private var showingRenameAlert = false
     @State private var showingClearPageConfirm = false
     @State private var renameText = ""
 
     @State private var showingPhotoPicker = false
     @State private var selectedPhotoItem: PhotosPickerItem?
-    @State private var showingPDFAppendImporter = false
-    @State private var exportedFileURL: URL?
-    @State private var showingShareSheet = false
 
     // Study widgets
     @State private var showingScratchpad = false
@@ -93,6 +109,7 @@ struct NoteEditorView: View {
                     canRedo: $canRedo,
                     scrollToPageIndex: $scrollToPageIndex,
                     zoomPercent: $zoomPercent,
+                    selectedAnnotation: $selectedAnnotation,
                     scrollDirection: scrollDirection,
                     isBottomDockVisible: isDockCurrentlyVisible && !isDockCollapsed && !dockState.useSystemToolPicker,
                     store: store,
@@ -122,7 +139,7 @@ struct NoteEditorView: View {
                 HStack(spacing: 8) {
                     HStack(spacing: 8) {
                         Button {
-                            showingPagesSheet = true
+                            activeSheet = .pages
                         } label: {
                             Text("p.\(min(pages.count, activePageIndex + 1))/\(max(1, pages.count))")
                                 .font(.caption.monospacedDigit().weight(.semibold))
@@ -282,6 +299,22 @@ struct NoteEditorView: View {
                 }
             }
 
+            // Selected Object Floating Action Pill (TextBox / Stamp / Image)
+            if let selected = selectedAnnotation {
+                VStack {
+                    Spacer()
+                    SelectedAnnotationBar(
+                        info: selected,
+                        onEdit: { commandProxy.editSelectedText() },
+                        onRecolor: { hex in commandProxy.recolorSelected(hex) },
+                        onDuplicate: { commandProxy.duplicateSelected() },
+                        onDelete: { commandProxy.deleteSelected() },
+                        onDone: { commandProxy.clearSelection() }
+                    )
+                    .padding(.bottom, isDockCurrentlyVisible ? 124 : 20)
+                }
+            }
+
             // Custom Floating Tool Dock
             if isDockCurrentlyVisible {
                 VStack {
@@ -300,7 +333,7 @@ struct NoteEditorView: View {
                             commandProxy.addTextBox(stickyFillHex: "#FFF9C4")
                         },
                         onOpenStamps: {
-                            showingStampPicker = true
+                            activeSheet = .stampPicker
                         },
                         onInsertPhoto: {
                             showingPhotoPicker = true
@@ -317,14 +350,14 @@ struct NoteEditorView: View {
             ToolbarItem(placement: .topBarLeading) {
                 HStack(spacing: 8) {
                     Button {
-                        showingPagesSheet = true
+                        activeSheet = .pages
                     } label: {
                         Image(systemName: "doc.on.doc")
                     }
                     .help("Pages")
 
                     Button {
-                        showingOutlineSearchSheet = true
+                        activeSheet = .outlineSearch
                     } label: {
                         Image(systemName: "magnifyingglass")
                     }
@@ -384,7 +417,7 @@ struct NoteEditorView: View {
                         }
 
                         Button {
-                            showingStampPicker = true
+                            activeSheet = .stampPicker
                         } label: {
                             Label("Shapes, Tables & Math...", systemImage: "square.on.circle")
                         }
@@ -393,6 +426,14 @@ struct NoteEditorView: View {
                             showingPhotoPicker = true
                         } label: {
                             Label("Insert Photo", systemImage: "photo.badge.plus")
+                        }
+
+                        if UIImagePickerController.isSourceTypeAvailable(.camera) {
+                            Button {
+                                activeSheet = .camera
+                            } label: {
+                                Label("Take Photo...", systemImage: "camera")
+                            }
                         }
                     }
 
@@ -444,7 +485,7 @@ struct NoteEditorView: View {
                         }
 
                         Button {
-                            showingTemplateSheet = true
+                            activeSheet = .templatePicker
                         } label: {
                             Label("Paper Template & Theme", systemImage: "doc.richtext")
                         }
@@ -456,7 +497,7 @@ struct NoteEditorView: View {
                         }
 
                         Button {
-                            showingPDFAppendImporter = true
+                            presentInsertPDFPicker()
                         } label: {
                             Label("Insert PDF Pages...", systemImage: "doc.badge.arrow.up")
                         }
@@ -519,7 +560,7 @@ struct NoteEditorView: View {
                             if splitNoteID != nil {
                                 splitNoteID = nil
                             } else {
-                                showingSplitPickerSheet = true
+                                activeSheet = .splitPicker
                             }
                         } label: {
                             Label(splitNoteID == nil ? "Split Screen..." : "Close Split Screen", systemImage: "rectangle.split.2x1")
@@ -584,16 +625,67 @@ struct NoteEditorView: View {
                 selectedPhotoItem = nil
             }
         }
-        .sheet(isPresented: $showingPDFAppendImporter) {
-            PDFDocumentPickerSheet(allowsMultipleSelection: false) { urls in
-                guard let url = urls.first else { return }
-                let previousCount = pages.count
-                if let updated = store.appendPDF(from: url, to: noteID) {
-                    pages = updated
-                    if updated.count > previousCount {
-                        scrollToPageIndex = previousCount
+        .sheet(item: $activeSheet) { sheet in
+            switch sheet {
+            case .pages:
+                if let note {
+                    PageThumbnailsView(
+                        note: note,
+                        pages: $pages,
+                        activePageIndex: $activePageIndex,
+                        store: store
+                    ) { chosenIndex in
+                        scrollToPageIndex = chosenIndex
                     }
                 }
+
+            case .outlineSearch:
+                if let note {
+                    PDFSearchAndOutlineSheet(
+                        note: note,
+                        pages: $pages,
+                        activePageIndex: $activePageIndex,
+                        store: store
+                    ) { chosenIndex in
+                        scrollToPageIndex = chosenIndex
+                    }
+                }
+
+            case .templatePicker:
+                TemplatePickerSheet(
+                    selectedTemplate: currentTemplate(),
+                    selectedTheme: currentTheme()
+                ) { tpl, thm, applyToAll in
+                    applyTemplate(template: tpl, theme: thm, allPages: applyToAll)
+                }
+
+            case .stampPicker:
+                let dark: Bool = {
+                    if case .note(_, let thm)? = activePage?.kind { return thm.isDark }
+                    if case .pdf? = activePage?.kind { return activePage?.pdfDarkFilter ?? false }
+                    return false
+                }()
+                StampPickerSheet(defaultColorHex: dockState.selectedSlot.colorHex, onDarkPaper: dark) { kind, colorHex in
+                    toolMode = .pan
+                    commandProxy.addStamp(kind: kind, colorHex: colorHex)
+                }
+
+            case .splitPicker:
+                SplitDocumentPickerSheet(store: store, excludingNoteID: noteID) { pickedID in
+                    splitNoteID = pickedID
+                }
+
+            case .camera:
+                CameraImagePickerSheet { captured in
+                    if let data = captured.jpegData(compressionQuality: 0.88),
+                       let filename = store.saveImageAsset(data, for: noteID) {
+                        toolMode = .pan
+                        commandProxy.insertImage(filename: filename, imageSize: captured.size)
+                    }
+                }
+
+            case .share(let url):
+                ActivityShareSheet(items: [url])
             }
         }
         .alert("Notice", isPresented: Binding(
@@ -603,59 +695,6 @@ struct NoteEditorView: View {
             Button("OK", role: .cancel) {}
         } message: {
             Text(store.lastErrorMessage ?? "")
-        }
-        .sheet(isPresented: $showingPagesSheet) {
-            if let note {
-                PageThumbnailsView(
-                    note: note,
-                    pages: $pages,
-                    activePageIndex: $activePageIndex,
-                    store: store
-                ) { chosenIndex in
-                    scrollToPageIndex = chosenIndex
-                }
-            }
-        }
-        .sheet(isPresented: $showingOutlineSearchSheet) {
-            if let note {
-                PDFSearchAndOutlineSheet(
-                    note: note,
-                    pages: $pages,
-                    activePageIndex: $activePageIndex,
-                    store: store
-                ) { chosenIndex in
-                    scrollToPageIndex = chosenIndex
-                }
-            }
-        }
-        .sheet(isPresented: $showingTemplateSheet) {
-            TemplatePickerSheet(
-                selectedTemplate: currentTemplate(),
-                selectedTheme: currentTheme()
-            ) { tpl, thm, applyToAll in
-                applyTemplate(template: tpl, theme: thm, allPages: applyToAll)
-            }
-        }
-        .sheet(isPresented: $showingStampPicker) {
-            let dark: Bool = {
-                if case .note(_, let thm)? = activePage?.kind { return thm.isDark }
-                if case .pdf? = activePage?.kind { return activePage?.pdfDarkFilter ?? false }
-                return false
-            }()
-            StampPickerSheet(defaultColorHex: dockState.selectedSlot.colorHex, onDarkPaper: dark) { kind, colorHex in
-                toolMode = .pan
-                commandProxy.addStamp(kind: kind, colorHex: colorHex)
-            }
-        }
-        .sheet(isPresented: $showingSplitPickerSheet) {
-            SplitDocumentPickerSheet(store: store, excludingNoteID: noteID) { pickedID in
-                splitNoteID = pickedID
-            }
-        }
-        .sheet(isPresented: $showingShareSheet) {
-            if let exportedFileURL {
-                ActivityShareSheet(items: [exportedFileURL])
-            }
         }
         .alert("Rename Note", isPresented: $showingRenameAlert) {
             TextField("Title", text: $renameText)
@@ -743,22 +782,33 @@ struct NoteEditorView: View {
         scrollToPageIndex = pages.count - 1
     }
 
+    private func presentInsertPDFPicker() {
+        NativeDocumentPicker.presentPDFPicker(allowsMultipleSelection: false) { urls in
+            guard let url = urls.first else { return }
+            let previousCount = pages.count
+            if let updated = store.appendPDF(from: url, to: noteID) {
+                pages = updated
+                if updated.count > previousCount {
+                    scrollToPageIndex = previousCount
+                }
+            }
+        }
+    }
+
     private func exportCurrentPDF(bookmarkedOnly: Bool) {
         guard let note else { return }
         let indices: [Int]? = bookmarkedOnly
             ? pages.enumerated().compactMap { $0.element.isBookmarked ? $0.offset : nil }
             : nil
         if let url = PDFExporter.exportPDF(note: note, pages: pages, store: store, pageIndices: indices) {
-            exportedFileURL = url
-            showingShareSheet = true
+            activeSheet = .share(url)
         }
     }
 
     private func exportActivePageAsImage() {
         guard let note, let page = activePage else { return }
         if let url = PDFExporter.exportPageAsImage(note: note, page: page, store: store) {
-            exportedFileURL = url
-            showingShareSheet = true
+            activeSheet = .share(url)
         }
     }
 
@@ -1083,4 +1133,81 @@ struct ActivityShareSheet: UIViewControllerRepresentable {
     }
 
     func updateUIViewController(_ uiViewController: UIActivityViewController, context: Context) {}
+}
+
+private struct SelectedAnnotationBar: View {
+    let info: SelectedAnnotationInfo
+    let onEdit: () -> Void
+    let onRecolor: (String) -> Void
+    let onDuplicate: () -> Void
+    let onDelete: () -> Void
+    let onDone: () -> Void
+
+    private let chips = ["#FFFFFF", "#1C1C1E", "#007AFF", "#FF3B30", "#34C759", "#FF9500"]
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Text(info.title)
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+
+            if info.isTextBox {
+                Button(action: onEdit) {
+                    Label("Edit", systemImage: "keyboard")
+                        .font(.caption.weight(.semibold))
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.mini)
+            }
+
+            if info.supportsColor {
+                HStack(spacing: 6) {
+                    ForEach(chips, id: \.self) { hex in
+                        Button {
+                            onRecolor(hex)
+                        } label: {
+                            Circle()
+                                .fill(Color(UIColor(hex: hex)))
+                                .frame(width: 18, height: 18)
+                                .overlay(
+                                    Circle()
+                                        .stroke(
+                                            info.colorHex?.uppercased() == hex.uppercased() ? Color.accentColor : Color.primary.opacity(0.3),
+                                            lineWidth: info.colorHex?.uppercased() == hex.uppercased() ? 2.5 : 1
+                                        )
+                                )
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+            }
+
+            Divider().frame(height: 18)
+
+            Button(action: onDuplicate) {
+                Image(systemName: "plus.square.on.square")
+                    .font(.subheadline)
+            }
+            .help("Duplicate")
+
+            Button(role: .destructive, action: onDelete) {
+                Image(systemName: "trash")
+                    .font(.subheadline)
+            }
+            .help("Delete")
+
+            Button(action: onDone) {
+                Text("Done")
+                    .font(.caption.weight(.semibold))
+            }
+            .buttonStyle(.borderedProminent)
+            .controlSize(.mini)
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 8)
+        .background(.ultraThickMaterial, in: Capsule())
+        .overlay(Capsule().stroke(Color.primary.opacity(0.12), lineWidth: 1))
+        .shadow(color: .black.opacity(0.18), radius: 10, y: 4)
+    }
 }
