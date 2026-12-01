@@ -10,23 +10,55 @@ struct PageSnapshot: Equatable {
     var revealers: [RevealerAnnotation]
     var textBoxes: [TextBoxAnnotation]
     var images: [ImageAnnotation]
+    var stamps: [StampAnnotation]
 
     init(
         drawing: PKDrawing,
         customStrokes: [CustomStrokeAnnotation],
         revealers: [RevealerAnnotation],
         textBoxes: [TextBoxAnnotation],
-        images: [ImageAnnotation]
+        images: [ImageAnnotation],
+        stamps: [StampAnnotation]
     ) {
         self.drawingData = drawing.dataRepresentation()
         self.customStrokes = customStrokes
         self.revealers = revealers
         self.textBoxes = textBoxes
         self.images = images
+        self.stamps = stamps
     }
 }
 
-// MARK: - Paper Template Background View
+// MARK: - Pass-Through Annotation Layer
+
+final class PassThroughAnnotationView: UIView {
+    var isTextCreationActive = false
+    var isDrawModeActive = true
+
+    override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
+        if isTextCreationActive {
+            return self
+        }
+        guard let hit = super.hitTest(point, with: event) else {
+            return nil
+        }
+        if hit === self {
+            return nil
+        }
+        if isDrawModeActive {
+            var cursor: UIView? = hit
+            while let view = cursor, view !== self {
+                if let tv = view as? AnnotationTextBoxView, !tv.isSelected { return nil }
+                if let iv = view as? AnnotationImageView, !iv.isSelected { return nil }
+                if let sv = view as? AnnotationStampView, !sv.isSelected { return nil }
+                cursor = view.superview
+            }
+        }
+        return hit
+    }
+}
+
+// MARK: - Background Views
 
 final class PaperTemplateUIView: UIView {
     var template: PaperTemplate = .lined { didSet { setNeedsDisplay() } }
@@ -48,17 +80,40 @@ final class PaperTemplateUIView: UIView {
     }
 }
 
-// MARK: - Crisp Tiled PDF Background View
+final class RightNoteMarginUIView: UIView {
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        contentMode = .redraw
+        isOpaque = true
+    }
+
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    override func draw(_ rect: CGRect) {
+        guard let cg = UIGraphicsGetCurrentContext() else { return }
+        PaperTemplateRenderer.drawRightNoteMargin(in: bounds, context: cg)
+    }
+}
 
 final class TiledPDFPageUIView: UIView {
     private let pdfPage: PDFPage
+    var darkFilter: Bool {
+        didSet {
+            if darkFilter != oldValue {
+                setNeedsDisplay()
+            }
+        }
+    }
 
     override class var layerClass: AnyClass {
         CATiledLayer.self
     }
 
-    init(frame: CGRect, pdfPage: PDFPage) {
+    init(frame: CGRect, pdfPage: PDFPage, darkFilter: Bool) {
         self.pdfPage = pdfPage
+        self.darkFilter = darkFilter
         super.init(frame: frame)
         backgroundColor = .white
         if let tiledLayer = layer as? CATiledLayer {
@@ -76,15 +131,17 @@ final class TiledPDFPageUIView: UIView {
         guard let cg = UIGraphicsGetCurrentContext() else { return }
         cg.setFillColor(UIColor.white.cgColor)
         cg.fill(rect)
-        PDFPageRenderer.draw(pdfPage: pdfPage, in: bounds, context: cg)
+        PDFPageRenderer.draw(pdfPage: pdfPage, in: bounds, context: cg, darkFilter: darkFilter)
     }
 }
 
-// MARK: - Passive Stroke Tracker (for Auto-Shape snapping over PKCanvasView)
+// MARK: - Passive Trackers Over PKCanvasView (Auto-Shape & Simultaneous Custom Eraser)
 
 final class PassiveStrokeTrackerRecognizer: UIGestureRecognizer {
     var trackedPoints: [CGPoint] = []
-    var allowsFingerInput: Bool = false
+    var allowsFingerInput: Bool = true
+    var isEraserMode: Bool = false
+    var onEraserMove: ((CGPoint) -> Void)?
 
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
         guard (event.allTouches?.count ?? touches.count) == 1,
@@ -98,7 +155,11 @@ final class PassiveStrokeTrackerRecognizer: UIGestureRecognizer {
             state = .failed
             return
         }
-        trackedPoints = [touch.location(in: view)]
+        let loc = touch.location(in: view)
+        trackedPoints = [loc]
+        if isEraserMode {
+            onEraserMove?(loc)
+        }
         state = .possible
     }
 
@@ -111,14 +172,22 @@ final class PassiveStrokeTrackerRecognizer: UIGestureRecognizer {
         }
         let coalesced = event.coalescedTouches(for: touch) ?? [touch]
         for item in coalesced {
-            trackedPoints.append(item.location(in: view))
+            let loc = item.location(in: view)
+            trackedPoints.append(loc)
+            if isEraserMode {
+                onEraserMove?(loc)
+            }
         }
         state = .possible
     }
 
     override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent) {
         if let touch = touches.first {
-            trackedPoints.append(touch.location(in: view))
+            let loc = touch.location(in: view)
+            trackedPoints.append(loc)
+            if isEraserMode {
+                onEraserMove?(loc)
+            }
         }
         state = .failed // Never block PKCanvasView's own touches
     }
@@ -138,7 +207,8 @@ final class CustomInkOverlayView: UIView {
     var activeSlot: DockToolSlot = DockToolSlot.defaultSlots()[0]
     var autoShapeEnabled: Bool = true
     var vanishDuration: Double = 2.0
-    var allowsFingerDrawing: Bool = false
+    var allowsFingerDrawing: Bool = true
+    var isDrawModeActive: Bool = true
 
     var onCustomStrokesChanged: (([CustomStrokeAnnotation]) -> Void)?
     var onRevealersChanged: (([RevealerAnnotation]) -> Void)?
@@ -151,7 +221,6 @@ final class CustomInkOverlayView: UIView {
 
     private var revealerOrigin: CGPoint?
     private var revealerCurrent: CGPoint?
-    private var hasMutatedThisEraserGesture = false
 
     private lazy var longPressRecognizer: UILongPressGestureRecognizer = {
         let lp = UILongPressGestureRecognizer(target: self, action: #selector(handleLongPress(_:)))
@@ -175,39 +244,44 @@ final class CustomInkOverlayView: UIView {
         laserFadeTimer?.invalidate()
     }
 
-    var shouldInterceptTouches: Bool {
-        !activeSlot.kind.isPencilKitTool || activeSlot.kind.isEraser
-    }
-
     override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
-        // Intercept when using custom ink tools or vanish laser
+        guard isDrawModeActive else {
+            // In Select/Pan mode, allow tapping/long-pressing an existing revealer directly
+            return revealerIndex(at: point) != nil
+        }
+
+        // Only handle touches when a custom non-PencilKit tool is active (Custom Lines, Laser, Revealer).
+        // For PencilKit pens & erasers, return false so PKCanvasView receives touches directly!
         if !activeSlot.kind.isPencilKitTool {
-            if activeSlot.kind == .revealer {
-                return true
-            }
-            return true
-        }
-        // When an eraser is selected and touches hit a custom stroke or revealer, allow erasing it
-        if activeSlot.kind.isEraser {
-            if customStrokeIndex(near: point, tolerance: max(18, activeSlot.width)) != nil {
-                return true
-            }
-            if revealerIndex(at: point) != nil {
-                return true
-            }
-        }
-        // Let taps toggle an existing revealer when non-PK custom tools are inactive unless drawing
-        if activeSlot.kind == .lasso, revealerIndex(at: point) != nil {
             return true
         }
         return false
+    }
+
+    @discardableResult
+    func eraseVectorOrRevealer(near point: CGPoint, tolerance: CGFloat = 20) -> Bool {
+        var didErase = false
+        if let idx = customStrokeIndex(near: point, tolerance: tolerance) {
+            customStrokes.remove(at: idx)
+            onCustomStrokesChanged?(customStrokes)
+            didErase = true
+        }
+        if let rIdx = revealerIndex(at: point) {
+            revealers.remove(at: rIdx)
+            onRevealersChanged?(revealers)
+            didErase = true
+        }
+        if didErase {
+            setNeedsDisplay()
+        }
+        return didErase
     }
 
     private func isValidTouch(_ touch: UITouch, event: UIEvent?) -> Bool {
         if (event?.allTouches?.count ?? 1) > 1 {
             return false
         }
-        if !allowsFingerDrawing && touch.type != .pencil && activeSlot.kind != .revealer && !activeSlot.kind.isEraser {
+        if !allowsFingerDrawing && touch.type != .pencil && activeSlot.kind != .revealer {
             return false
         }
         return true
@@ -218,24 +292,31 @@ final class CustomInkOverlayView: UIView {
         activePoints.removeAll()
         revealerOrigin = nil
         revealerCurrent = nil
-        hasMutatedThisEraserGesture = false
         setNeedsDisplay()
     }
 
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
         guard (event?.allTouches?.count ?? touches.count) == 1,
-              let touch = touches.first,
-              isValidTouch(touch, event: event) else {
+              let touch = touches.first else {
+            cancelActiveGesture()
+            return
+        }
+        let loc = touch.location(in: self)
+
+        if !isDrawModeActive {
+            if let idx = revealerIndex(at: loc) {
+                revealers[idx].isRevealed.toggle()
+                onRevealersChanged?(revealers)
+                setNeedsDisplay()
+            }
+            return
+        }
+
+        guard isValidTouch(touch, event: event) else {
             cancelActiveGesture()
             return
         }
         activeTouch = touch
-        let loc = touch.location(in: self)
-
-        if activeSlot.kind.isEraser {
-            hasMutatedThisEraserGesture = eraseVectorOrRevealer(near: loc)
-            return
-        }
 
         if activeSlot.kind == .revealer {
             if let idx = revealerIndex(at: loc) {
@@ -274,13 +355,6 @@ final class CustomInkOverlayView: UIView {
         }
         let loc = activeTouch.location(in: self)
 
-        if activeSlot.kind.isEraser {
-            if eraseVectorOrRevealer(near: loc) {
-                hasMutatedThisEraserGesture = true
-            }
-            return
-        }
-
         if activeSlot.kind == .revealer, revealerOrigin != nil {
             revealerCurrent = loc
             setNeedsDisplay()
@@ -315,11 +389,6 @@ final class CustomInkOverlayView: UIView {
         }
         let loc = activeTouch.location(in: self)
         self.activeTouch = nil
-
-        if activeSlot.kind.isEraser {
-            hasMutatedThisEraserGesture = false
-            return
-        }
 
         if activeSlot.kind == .revealer, let origin = revealerOrigin {
             let rect = CGRect(
@@ -455,25 +524,6 @@ final class CustomInkOverlayView: UIView {
         )
     }
 
-    @discardableResult
-    private func eraseVectorOrRevealer(near point: CGPoint) -> Bool {
-        let tolerance = max(16, activeSlot.width * 1.1)
-        var didErase = false
-        if let idx = customStrokeIndex(near: point, tolerance: tolerance) {
-            customStrokes.remove(at: idx)
-            onCustomStrokesChanged?(customStrokes)
-            didErase = true
-        } else if let rIdx = revealerIndex(at: point) {
-            revealers.remove(at: rIdx)
-            onRevealersChanged?(revealers)
-            didErase = true
-        }
-        if didErase {
-            setNeedsDisplay()
-        }
-        return didErase
-    }
-
     private func revealerIndex(at point: CGPoint) -> Int? {
         revealers.lastIndex { $0.frame.insetBy(dx: -4, dy: -4).contains(point) }
     }
@@ -514,9 +564,7 @@ final class CustomInkOverlayView: UIView {
             return hypot(p.x - a.x, p.y - a.y)
         }
         let t = max(0, min(1, ((p.x - a.x) * dx + (p.y - a.y) * dy) / lenSq))
-        let projX = a.x + t * dx
-        let projY = a.y + t * dy
-        return hypot(p.x - projX, p.y - projY)
+        return hypot(p.x - (a.x + t * dx), p.y - (a.y + t * dy))
     }
 
     override func draw(_ rect: CGRect) {
@@ -587,6 +635,177 @@ final class CustomInkOverlayView: UIView {
     }
 }
 
+// MARK: - Draggable & Resizable Vector Stamp Annotation
+
+final class AnnotationStampView: UIView {
+    var model: StampAnnotation
+    var onCommitChange: ((StampAnnotation, _ beforeModel: StampAnnotation) -> Void)?
+    var onDelete: ((UUID) -> Void)?
+    var onSelect: ((UUID) -> Void)?
+
+    private let renderLayerView = StampCanvasSubView()
+    private let borderLayer = CAShapeLayer()
+    private let resizeHandle = UIView()
+    private let deleteButton = UIButton(type: .system)
+    private var beforeDragModel: StampAnnotation?
+
+    var isSelected: Bool = false {
+        didSet { updateSelectionUI() }
+    }
+
+    init(model: StampAnnotation) {
+        self.model = model
+        super.init(frame: model.frame)
+        backgroundColor = .clear
+        clipsToBounds = false
+        setupUI()
+        setupGestures()
+    }
+
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
+        let expansion: CGFloat = isSelected ? -20 : -6
+        return bounds.insetBy(dx: expansion, dy: expansion).contains(point)
+    }
+
+    private func setupUI() {
+        renderLayerView.frame = bounds
+        renderLayerView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        renderLayerView.stamp = model
+        addSubview(renderLayerView)
+
+        borderLayer.strokeColor = UIColor.systemBlue.cgColor
+        borderLayer.fillColor = UIColor.clear.cgColor
+        borderLayer.lineWidth = 1.5
+        borderLayer.lineDashPattern = [5, 3]
+        layer.addSublayer(borderLayer)
+
+        resizeHandle.frame = CGRect(x: bounds.width - 12, y: bounds.height - 12, width: 24, height: 24)
+        resizeHandle.backgroundColor = .systemBlue
+        resizeHandle.layer.cornerRadius = 12
+        resizeHandle.layer.borderColor = UIColor.white.cgColor
+        resizeHandle.layer.borderWidth = 2
+        resizeHandle.autoresizingMask = [.flexibleLeftMargin, .flexibleTopMargin]
+        addSubview(resizeHandle)
+
+        deleteButton.frame = CGRect(x: -12, y: -12, width: 28, height: 28)
+        deleteButton.setImage(UIImage(systemName: "xmark.circle.fill"), for: .normal)
+        deleteButton.tintColor = .systemRed
+        deleteButton.backgroundColor = .white
+        deleteButton.layer.cornerRadius = 14
+        deleteButton.addTarget(self, action: #selector(handleDelete), for: .touchUpInside)
+        addSubview(deleteButton)
+
+        updateSelectionUI()
+    }
+
+    private func setupGestures() {
+        let tap = UITapGestureRecognizer(target: self, action: #selector(handleTap))
+        addGestureRecognizer(tap)
+
+        let pan = UIPanGestureRecognizer(target: self, action: #selector(handleDrag(_:)))
+        addGestureRecognizer(pan)
+
+        let resizePan = UIPanGestureRecognizer(target: self, action: #selector(handleResize(_:)))
+        resizeHandle.addGestureRecognizer(resizePan)
+        pan.require(toFail: resizePan)
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        borderLayer.frame = bounds
+        borderLayer.path = UIBezierPath(rect: bounds).cgPath
+        resizeHandle.frame = CGRect(x: bounds.width - 12, y: bounds.height - 12, width: 24, height: 24)
+        renderLayerView.setNeedsDisplay()
+    }
+
+    private func updateSelectionUI() {
+        borderLayer.isHidden = !isSelected
+        resizeHandle.isHidden = !isSelected
+        deleteButton.isHidden = !isSelected
+    }
+
+    @objc private func handleTap() {
+        onSelect?(model.id)
+    }
+
+    @objc private func handleDelete() {
+        onDelete?(model.id)
+    }
+
+    @objc private func handleDrag(_ recognizer: UIPanGestureRecognizer) {
+        guard let parent = superview else { return }
+        if recognizer.state == .began {
+            beforeDragModel = model
+            onSelect?(model.id)
+        }
+        let delta = recognizer.translation(in: parent)
+        recognizer.setTranslation(.zero, in: parent)
+
+        var newFrame = frame
+        newFrame.origin.x = max(0, min(parent.bounds.width - frame.width, frame.origin.x + delta.x))
+        newFrame.origin.y = max(0, min(parent.bounds.height - frame.height, frame.origin.y + delta.y))
+        frame = newFrame
+        model.frame = newFrame
+
+        if recognizer.state == .ended || recognizer.state == .cancelled {
+            let before = beforeDragModel ?? model
+            beforeDragModel = nil
+            if before != model {
+                onCommitChange?(model, before)
+            }
+        }
+    }
+
+    @objc private func handleResize(_ recognizer: UIPanGestureRecognizer) {
+        guard let parent = superview else { return }
+        if recognizer.state == .began {
+            beforeDragModel = model
+            onSelect?(model.id)
+        }
+        let delta = recognizer.translation(in: parent)
+        recognizer.setTranslation(.zero, in: parent)
+
+        var newFrame = frame
+        newFrame.size.width = max(44, min(parent.bounds.width - frame.origin.x, frame.width + delta.x))
+        newFrame.size.height = max(40, min(parent.bounds.height - frame.origin.y, frame.height + delta.y))
+        frame = newFrame
+        model.frame = newFrame
+        renderLayerView.stamp = model
+
+        if recognizer.state == .ended || recognizer.state == .cancelled {
+            let before = beforeDragModel ?? model
+            beforeDragModel = nil
+            if before != model {
+                onCommitChange?(model, before)
+            }
+        }
+    }
+
+    private final class StampCanvasSubView: UIView {
+        var stamp: StampAnnotation? { didSet { setNeedsDisplay() } }
+
+        override init(frame: CGRect) {
+            super.init(frame: frame)
+            backgroundColor = .clear
+            isOpaque = false
+            contentMode = .redraw
+        }
+
+        required init?(coder: NSCoder) {
+            fatalError("init(coder:) has not been implemented")
+        }
+
+        override func draw(_ rect: CGRect) {
+            guard let stamp, let cg = UIGraphicsGetCurrentContext() else { return }
+            StampRenderer.draw(stamp, in: bounds, context: cg)
+        }
+    }
+}
+
 // MARK: - Draggable & Resizable Image Annotation
 
 final class AnnotationImageView: UIView {
@@ -636,7 +855,7 @@ final class AnnotationImageView: UIView {
         borderLayer.lineDashPattern = [5, 3]
         layer.addSublayer(borderLayer)
 
-        resizeHandle.frame = CGRect(x: bounds.width - 14, y: bounds.height - 14, width: 24, height: 24)
+        resizeHandle.frame = CGRect(x: bounds.width - 12, y: bounds.height - 12, width: 24, height: 24)
         resizeHandle.backgroundColor = .systemBlue
         resizeHandle.layer.cornerRadius = 12
         resizeHandle.layer.borderColor = UIColor.white.cgColor
@@ -737,7 +956,7 @@ final class AnnotationImageView: UIView {
     }
 }
 
-// MARK: - Draggable & Resizable TextBox Annotation with Rich Formatting Accessory
+// MARK: - Draggable & Resizable TextBox / Sticky Note Annotation
 
 final class AnnotationTextBoxView: UIView, UITextViewDelegate {
     var model: TextBoxAnnotation
@@ -746,13 +965,13 @@ final class AnnotationTextBoxView: UIView, UITextViewDelegate {
     var onSelect: ((UUID) -> Void)?
 
     private let textView = UITextView()
+    private let placeholderLabel = UILabel()
     private let borderLayer = CAShapeLayer()
     private let dragHandle = UIView()
     private let resizeHandle = UIView()
     private let deleteButton = UIButton(type: .system)
 
     private var boldButton: UIButton?
-    private var fillButton: UIButton?
     private var beforeEditModel: TextBoxAnnotation?
     private var beforeDragModel: TextBoxAnnotation?
 
@@ -761,6 +980,7 @@ final class AnnotationTextBoxView: UIView, UITextViewDelegate {
     }
 
     private let paletteHexes = ["#1C1C1E", "#007AFF", "#FF3B30", "#34C759", "#FF9500", "#AF52DE"]
+    private let stickyFills = ["#FFF9C4", "#DDF7E3", "#FCE4EC", "#E3F2FD", "#EDE7F6"]
 
     init(model: TextBoxAnnotation) {
         self.model = model
@@ -781,9 +1001,9 @@ final class AnnotationTextBoxView: UIView, UITextViewDelegate {
     }
 
     private func setupUI() {
-        layer.cornerRadius = 8
+        layer.cornerRadius = 10
 
-        textView.frame = bounds.insetBy(dx: 4, dy: 4)
+        textView.frame = bounds.insetBy(dx: 6, dy: 6)
         textView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         textView.backgroundColor = .clear
         textView.text = model.text
@@ -791,6 +1011,13 @@ final class AnnotationTextBoxView: UIView, UITextViewDelegate {
         textView.isScrollEnabled = true
         textView.inputAccessoryView = makeAccessoryToolbar()
         addSubview(textView)
+
+        placeholderLabel.text = "Tap to type..."
+        placeholderLabel.font = .systemFont(ofSize: 15)
+        placeholderLabel.textColor = .tertiaryLabel
+        placeholderLabel.frame = CGRect(x: 11, y: 12, width: max(80, bounds.width - 22), height: 22)
+        placeholderLabel.autoresizingMask = [.flexibleWidth]
+        addSubview(placeholderLabel)
 
         borderLayer.strokeColor = UIColor.systemBlue.cgColor
         borderLayer.fillColor = UIColor.clear.cgColor
@@ -859,13 +1086,12 @@ final class AnnotationTextBoxView: UIView, UITextViewDelegate {
         self.boldButton = boldBtn
 
         let fillBtn = UIButton(type: .system)
-        fillBtn.setImage(UIImage(systemName: "rectangle.fill"), for: .normal)
-        fillBtn.frame = CGRect(x: 0, y: 0, width: 32, height: 32)
+        fillBtn.setImage(UIImage(systemName: "note.text"), for: .normal)
+        fillBtn.backgroundColor = UIColor.secondarySystemBackground
         fillBtn.layer.cornerRadius = 8
-        fillBtn.addTarget(self, action: #selector(toggleCardBackground), for: .touchUpInside)
-        fillBtn.widthAnchor.constraint(equalToConstant: 32).isActive = true
+        fillBtn.addTarget(self, action: #selector(cycleCardBackground), for: .touchUpInside)
+        fillBtn.widthAnchor.constraint(equalToConstant: 34).isActive = true
         fillBtn.heightAnchor.constraint(equalToConstant: 32).isActive = true
-        self.fillButton = fillBtn
 
         stack.addArrangedSubview(decreaseBtn)
         stack.addArrangedSubview(increaseBtn)
@@ -935,15 +1161,20 @@ final class AnnotationTextBoxView: UIView, UITextViewDelegate {
         )
         textView.textColor = UIColor(hex: model.colorHex)
         boldButton?.backgroundColor = model.isBold ? UIColor.systemBlue.withAlphaComponent(0.22) : UIColor.secondarySystemBackground
-        fillButton?.tintColor = model.backgroundHex != nil ? .systemBlue : .secondaryLabel
+        placeholderLabel.isHidden = !textView.text.isEmpty
         updateBackgroundAppearance()
     }
 
     private func updateBackgroundAppearance() {
         if let bgHex = model.backgroundHex, !bgHex.isEmpty {
-            backgroundColor = UIColor(hex: bgHex).withAlphaComponent(0.92)
+            backgroundColor = UIColor(hex: bgHex).withAlphaComponent(0.94)
+            layer.shadowColor = UIColor.black.cgColor
+            layer.shadowOpacity = 0.08
+            layer.shadowRadius = 4
+            layer.shadowOffset = CGSize(width: 0, height: 2)
         } else {
             backgroundColor = isSelected ? UIColor.systemBackground.withAlphaComponent(0.86) : .clear
+            layer.shadowOpacity = 0
         }
     }
 
@@ -958,7 +1189,7 @@ final class AnnotationTextBoxView: UIView, UITextViewDelegate {
     override func layoutSubviews() {
         super.layoutSubviews()
         borderLayer.frame = bounds
-        borderLayer.path = UIBezierPath(roundedRect: bounds, cornerRadius: 8).cgPath
+        borderLayer.path = UIBezierPath(roundedRect: bounds, cornerRadius: 10).cgPath
         dragHandle.frame = CGRect(x: bounds.midX - 24, y: -14, width: 48, height: 18)
         resizeHandle.frame = CGRect(x: bounds.width - 12, y: bounds.height - 12, width: 24, height: 24)
     }
@@ -1004,9 +1235,18 @@ final class AnnotationTextBoxView: UIView, UITextViewDelegate {
         beforeEditModel = model
     }
 
-    @objc private func toggleCardBackground() {
+    @objc private func cycleCardBackground() {
         let before = model
-        model.backgroundHex = (model.backgroundHex == nil) ? "#FFF9E6" : nil
+        if let current = model.backgroundHex,
+           let idx = stickyFills.firstIndex(of: current) {
+            if idx + 1 < stickyFills.count {
+                model.backgroundHex = stickyFills[idx + 1]
+            } else {
+                model.backgroundHex = nil
+            }
+        } else {
+            model.backgroundHex = stickyFills[0]
+        }
         applyStyling()
         onCommitChange?(model, before)
         beforeEditModel = model
@@ -1076,15 +1316,18 @@ final class AnnotationTextBoxView: UIView, UITextViewDelegate {
 
     func textViewDidBeginEditing(_ textView: UITextView) {
         beforeEditModel = model
+        placeholderLabel.isHidden = !textView.text.isEmpty
         onSelect?(model.id)
     }
 
     func textViewDidChange(_ textView: UITextView) {
         model.text = textView.text
+        placeholderLabel.isHidden = !textView.text.isEmpty
     }
 
     func textViewDidEndEditing(_ textView: UITextView) {
         model.text = textView.text
+        placeholderLabel.isHidden = !textView.text.isEmpty
         let before = beforeEditModel ?? model
         beforeEditModel = nil
         if before != model {
@@ -1101,13 +1344,18 @@ final class PageContainerView: UIView, PKCanvasViewDelegate, UIGestureRecognizer
     let store: LibraryStore
 
     private let backgroundContainer = UIView()
+    private var paperTemplateView: PaperTemplateUIView?
+    private var tiledPDFView: TiledPDFPageUIView?
+    private var rightMarginView: RightNoteMarginUIView?
+
     let canvasView = PKCanvasView()
     private let customInkOverlay = CustomInkOverlayView()
-    private let annotationLayer = UIView()
+    private let annotationLayer = PassThroughAnnotationView()
     private let strokeTracker = PassiveStrokeTrackerRecognizer()
 
     private var textBoxViews: [UUID: AnnotationTextBoxView] = [:]
     private var imageViews: [UUID: AnnotationImageView] = [:]
+    private var stampViews: [UUID: AnnotationStampView] = [:]
     private var selectedAnnotationID: UUID?
 
     private var dockState: ToolDockState
@@ -1120,7 +1368,18 @@ final class PageContainerView: UIView, PKCanvasViewDelegate, UIGestureRecognizer
     private var lastCommittedSnapshot: PageSnapshot
     private let maxUndoDepth = 40
 
-    var isTextBoxCreationMode: Bool = false
+    var isTextBoxCreationMode: Bool = false {
+        didSet {
+            annotationLayer.isTextCreationActive = isTextBoxCreationMode
+        }
+    }
+
+    var isDrawModeActive: Bool = true {
+        didSet {
+            annotationLayer.isDrawModeActive = isDrawModeActive
+            customInkOverlay.isDrawModeActive = isDrawModeActive
+        }
+    }
 
     var onDrawingChanged: ((PKDrawing) -> Void)?
     var onAnnotationsChanged: ((NotePage) -> Void)?
@@ -1128,6 +1387,7 @@ final class PageContainerView: UIView, PKCanvasViewDelegate, UIGestureRecognizer
     var onDidBecomeActive: (() -> Void)?
     var onSnapshotMutated: (() -> Void)?
     var onUndoStateChanged: (() -> Void)?
+    var onTextBoxPlaced: (() -> Void)?
 
     var canUndoPage: Bool { !undoStack.isEmpty }
     var canRedoPage: Bool { !redoStack.isEmpty }
@@ -1149,7 +1409,8 @@ final class PageContainerView: UIView, PKCanvasViewDelegate, UIGestureRecognizer
             customStrokes: page.customStrokes,
             revealers: page.revealers,
             textBoxes: page.textBoxes,
-            images: page.images
+            images: page.images,
+            stamps: page.stamps
         )
 
         super.init(frame: CGRect(origin: .zero, size: page.size))
@@ -1159,7 +1420,7 @@ final class PageContainerView: UIView, PKCanvasViewDelegate, UIGestureRecognizer
         layer.shadowRadius = 8
         layer.shadowOffset = CGSize(width: 0, height: 3)
 
-        setupBackground()
+        rebuildBackground()
         setupCanvas(initialDrawing: initialDrawing)
         setupCustomInkOverlay()
         setupAnnotationLayer()
@@ -1177,7 +1438,8 @@ final class PageContainerView: UIView, PKCanvasViewDelegate, UIGestureRecognizer
             customStrokes: page.customStrokes,
             revealers: page.revealers,
             textBoxes: page.textBoxes,
-            images: page.images
+            images: page.images,
+            stamps: page.stamps
         )
     }
 
@@ -1220,6 +1482,7 @@ final class PageContainerView: UIView, PKCanvasViewDelegate, UIGestureRecognizer
         page.revealers = snapshot.revealers
         page.textBoxes = snapshot.textBoxes
         page.images = snapshot.images
+        page.stamps = snapshot.stamps
 
         customInkOverlay.customStrokes = page.customStrokes
         customInkOverlay.revealers = page.revealers
@@ -1233,32 +1496,50 @@ final class PageContainerView: UIView, PKCanvasViewDelegate, UIGestureRecognizer
         onAnnotationsChanged?(page)
     }
 
-    private func setupBackground() {
-        backgroundContainer.frame = bounds
-        backgroundContainer.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-        backgroundContainer.clipsToBounds = true
-        addSubview(backgroundContainer)
+    private func rebuildBackground() {
+        backgroundContainer.subviews.forEach { $0.removeFromSuperview() }
+        paperTemplateView = nil
+        tiledPDFView = nil
+        rightMarginView = nil
+
+        if backgroundContainer.superview == nil {
+            backgroundContainer.frame = bounds
+            backgroundContainer.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+            backgroundContainer.clipsToBounds = true
+            backgroundContainer.isUserInteractionEnabled = false
+            addSubview(backgroundContainer)
+        }
+
+        let baseFrame = CGRect(origin: .zero, size: page.baseContentSize)
 
         switch page.kind {
         case .note(let template, let theme):
-            let paperView = PaperTemplateUIView(frame: bounds)
-            paperView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-            paperView.template = template
-            paperView.theme = theme
-            backgroundContainer.addSubview(paperView)
+            let pv = PaperTemplateUIView(frame: bounds)
+            pv.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+            pv.template = template
+            pv.theme = theme
+            backgroundContainer.addSubview(pv)
+            self.paperTemplateView = pv
 
         case .pdf(let pdfFilename, let pageIndex):
             if let pdfDoc = store.pdfDocument(for: pdfFilename, in: noteID),
                let pdfPage = pdfDoc.page(at: pageIndex) {
-                let tiledView = TiledPDFPageUIView(frame: bounds, pdfPage: pdfPage)
-                tiledView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-                backgroundContainer.addSubview(tiledView)
+                let tv = TiledPDFPageUIView(frame: baseFrame, pdfPage: pdfPage, darkFilter: page.pdfDarkFilter)
+                backgroundContainer.addSubview(tv)
+                self.tiledPDFView = tv
             } else {
-                let fallback = PaperTemplateUIView(frame: bounds)
-                fallback.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+                let fallback = PaperTemplateUIView(frame: baseFrame)
                 fallback.template = .blank
                 fallback.theme = .white
                 backgroundContainer.addSubview(fallback)
+                self.paperTemplateView = fallback
+            }
+
+            if page.rightNoteMargin > 0 {
+                let marginFrame = CGRect(x: page.width, y: 0, width: page.rightNoteMargin, height: page.height)
+                let mv = RightNoteMarginUIView(frame: marginFrame)
+                backgroundContainer.addSubview(mv)
+                self.rightMarginView = mv
             }
         }
     }
@@ -1269,11 +1550,18 @@ final class PageContainerView: UIView, PKCanvasViewDelegate, UIGestureRecognizer
         canvasView.backgroundColor = .clear
         canvasView.isOpaque = false
         canvasView.delegate = self
-        canvasView.drawingPolicy = .pencilOnly
+        canvasView.drawingPolicy = .anyInput
         canvasView.drawing = initialDrawing
         lastDrawingSnapshot = initialDrawing
 
         strokeTracker.delegate = self
+        strokeTracker.onEraserMove = { [weak self] pt in
+            guard let self else { return }
+            _ = self.customInkOverlay.eraseVectorOrRevealer(
+                near: pt,
+                tolerance: max(18, self.dockState.selectedSlot.width * 1.15)
+            )
+        }
         canvasView.addGestureRecognizer(strokeTracker)
         addSubview(canvasView)
     }
@@ -1320,12 +1608,9 @@ final class PageContainerView: UIView, PKCanvasViewDelegate, UIGestureRecognizer
         onDidBecomeActive?()
         let location = recognizer.location(in: annotationLayer)
 
-        for (_, view) in textBoxViews {
-            if view.frame.insetBy(dx: -16, dy: -16).contains(location) { return }
-        }
-        for (_, view) in imageViews {
-            if view.frame.insetBy(dx: -16, dy: -16).contains(location) { return }
-        }
+        for (_, view) in textBoxViews where view.frame.insetBy(dx: -16, dy: -16).contains(location) { return }
+        for (_, view) in imageViews where view.frame.insetBy(dx: -16, dy: -16).contains(location) { return }
+        for (_, view) in stampViews where view.frame.insetBy(dx: -16, dy: -16).contains(location) { return }
 
         endEditing(true)
         selectAnnotation(nil)
@@ -1342,21 +1627,32 @@ final class PageContainerView: UIView, PKCanvasViewDelegate, UIGestureRecognizer
             selectAnnotation(newBox.id)
             textBoxViews[newBox.id]?.beginEditing()
             onAnnotationsChanged?(page)
-            isTextBoxCreationMode = false
+            onTextBoxPlaced?()
         }
     }
 
     func syncPageMetadata(_ updated: NotePage) {
+        let kindChanged = (page.kind != updated.kind)
+            || (page.pdfDarkFilter != updated.pdfDarkFilter)
+            || (page.rightNoteMargin != updated.rightNoteMargin)
+            || (page.size != updated.size)
+
         let oldCustom = page.customStrokes
         let oldRevealers = page.revealers
         let oldText = page.textBoxes
         let oldImages = page.images
+        let oldStamps = page.stamps
+
         self.page = updated
+        if kindChanged {
+            frame.size = updated.size
+            rebuildBackground()
+        }
         if oldCustom != updated.customStrokes || oldRevealers != updated.revealers {
             customInkOverlay.customStrokes = updated.customStrokes
             customInkOverlay.revealers = updated.revealers
         }
-        if oldText != updated.textBoxes || oldImages != updated.images {
+        if oldText != updated.textBoxes || oldImages != updated.images || oldStamps != updated.stamps {
             rebuildAnnotations()
         }
         lastCommittedSnapshot = currentSnapshot()
@@ -1376,6 +1672,7 @@ final class PageContainerView: UIView, PKCanvasViewDelegate, UIGestureRecognizer
         customInkOverlay.activeSlot = state.selectedSlot
         customInkOverlay.autoShapeEnabled = state.autoShapeEnabled
         customInkOverlay.vanishDuration = state.vanishDuration
+        strokeTracker.isEraserMode = state.selectedSlot.kind.isEraser
 
         if state.selectedSlot.kind.isPencilKitTool {
             canvasView.tool = makePKTool(from: state.selectedSlot)
@@ -1421,9 +1718,9 @@ final class PageContainerView: UIView, PKCanvasViewDelegate, UIGestureRecognizer
     }
 
     func addImageAnnotation(filename: String, imageSize: CGSize) {
-        let maxW: CGFloat = min(bounds.width * 0.65, max(120, imageSize.width))
+        let maxW: CGFloat = min(bounds.width * 0.62, max(120, imageSize.width))
         let aspect = max(0.2, imageSize.height / max(1, imageSize.width))
-        let targetH = min(bounds.height * 0.65, maxW * aspect)
+        let targetH = min(bounds.height * 0.62, maxW * aspect)
         let model = ImageAnnotation(
             filename: filename,
             x: (bounds.width - maxW) * 0.5,
@@ -1439,14 +1736,19 @@ final class PageContainerView: UIView, PKCanvasViewDelegate, UIGestureRecognizer
         onAnnotationsChanged?(page)
     }
 
-    func addTextBoxAtCenter() {
-        let width: CGFloat = min(260, bounds.width - 40)
+    func addTextBoxAtCenter(stickyFillHex: String? = nil) {
+        let width: CGFloat = min(stickyFillHex == nil ? 260 : 210, bounds.width - 40)
+        let height: CGFloat = stickyFillHex == nil ? 84 : 140
         let model = TextBoxAnnotation(
             text: "",
             x: (bounds.width - width) * 0.5,
-            y: bounds.height * 0.28,
+            y: bounds.height * 0.25,
             width: width,
-            height: 84
+            height: height,
+            fontSize: 17,
+            colorHex: "#1C1C1E",
+            isBold: false,
+            backgroundHex: stickyFillHex
         )
         let previous = lastCommittedSnapshot
         page.textBoxes.append(model)
@@ -1454,6 +1756,42 @@ final class PageContainerView: UIView, PKCanvasViewDelegate, UIGestureRecognizer
         rebuildAnnotations()
         selectAnnotation(model.id)
         textBoxViews[model.id]?.beginEditing()
+        onAnnotationsChanged?(page)
+    }
+
+    func addStampAnnotation(kind: StampKind, colorHex: String) {
+        let sz = kind.defaultSize
+        let model = StampAnnotation(
+            kind: kind,
+            x: max(20, (bounds.width - sz.width) * 0.5),
+            y: max(40, (bounds.height - sz.height) * 0.32),
+            colorHex: colorHex
+        )
+        let previous = lastCommittedSnapshot
+        page.stamps.append(model)
+        pushUndoSnapshot(previous)
+        rebuildAnnotations()
+        selectAnnotation(model.id)
+        onAnnotationsChanged?(page)
+    }
+
+    func setAllRevealers(revealed: Bool) {
+        guard !page.revealers.isEmpty else { return }
+        let previous = lastCommittedSnapshot
+        for idx in page.revealers.indices {
+            page.revealers[idx].isRevealed = revealed
+        }
+        customInkOverlay.revealers = page.revealers
+        pushUndoSnapshot(previous)
+        onAnnotationsChanged?(page)
+    }
+
+    func clearAllRevealers() {
+        guard !page.revealers.isEmpty else { return }
+        let previous = lastCommittedSnapshot
+        page.revealers = []
+        customInkOverlay.revealers = []
+        pushUndoSnapshot(previous)
         onAnnotationsChanged?(page)
     }
 
@@ -1468,6 +1806,7 @@ final class PageContainerView: UIView, PKCanvasViewDelegate, UIGestureRecognizer
         page.revealers = []
         page.textBoxes = []
         page.images = []
+        page.stamps = []
         customInkOverlay.customStrokes = []
         customInkOverlay.revealers = []
         selectedAnnotationID = nil
@@ -1481,8 +1820,10 @@ final class PageContainerView: UIView, PKCanvasViewDelegate, UIGestureRecognizer
     func rebuildAnnotations() {
         textBoxViews.values.forEach { $0.removeFromSuperview() }
         imageViews.values.forEach { $0.removeFromSuperview() }
+        stampViews.values.forEach { $0.removeFromSuperview() }
         textBoxViews.removeAll()
         imageViews.removeAll()
+        stampViews.removeAll()
 
         for imgModel in page.images {
             let url = store.imageURL(filename: imgModel.filename, in: noteID)
@@ -1516,6 +1857,38 @@ final class PageContainerView: UIView, PKCanvasViewDelegate, UIGestureRecognizer
             }
             annotationLayer.addSubview(imgView)
             imageViews[imgModel.id] = imgView
+        }
+
+        for stampModel in page.stamps {
+            let stampView = AnnotationStampView(model: stampModel)
+            stampView.isSelected = (stampModel.id == selectedAnnotationID)
+
+            stampView.onSelect = { [weak self] id in
+                self?.onDidBecomeActive?()
+                self?.selectAnnotation(id)
+            }
+            stampView.onCommitChange = { [weak self] updated, before in
+                guard let self else { return }
+                var previous = self.lastCommittedSnapshot
+                if let idx = previous.stamps.firstIndex(where: { $0.id == before.id }) {
+                    previous.stamps[idx] = before
+                }
+                if let idx = self.page.stamps.firstIndex(where: { $0.id == updated.id }) {
+                    self.page.stamps[idx] = updated
+                    self.pushUndoSnapshot(previous)
+                    self.onAnnotationsChanged?(self.page)
+                }
+            }
+            stampView.onDelete = { [weak self] id in
+                guard let self else { return }
+                let previous = self.lastCommittedSnapshot
+                self.page.stamps.removeAll { $0.id == id }
+                self.pushUndoSnapshot(previous)
+                self.rebuildAnnotations()
+                self.onAnnotationsChanged?(self.page)
+            }
+            annotationLayer.addSubview(stampView)
+            stampViews[stampModel.id] = stampView
         }
 
         for txtModel in page.textBoxes {
@@ -1554,6 +1927,7 @@ final class PageContainerView: UIView, PKCanvasViewDelegate, UIGestureRecognizer
     private func selectAnnotation(_ id: UUID?) {
         selectedAnnotationID = id
         for (key, view) in imageViews { view.isSelected = (key == id) }
+        for (key, view) in stampViews { view.isSelected = (key == id) }
         for (key, view) in textBoxViews { view.isSelected = (key == id) }
     }
 

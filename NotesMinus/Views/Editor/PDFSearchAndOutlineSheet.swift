@@ -156,51 +156,73 @@ struct PDFSearchAndOutlineSheet: View {
         }
     }
 
-    private func loadOutline() {
-        guard note.hasPDF,
-              let doc = store.pdfDocument(for: "source.pdf", in: note.id),
-              let root = doc.outlineRoot else { return }
-
-        var collected: [PDFOutlineEntry] = []
-        func walk(_ item: PDFOutline, depth: Int) {
-            for idx in 0..<item.numberOfChildren {
-                guard let child = item.child(at: idx) else { continue }
-                if let title = child.label,
-                   let destPage = child.destination?.page {
-                    let pdfIndex = doc.index(for: destPage)
-                    if let mappedIndex = pages.firstIndex(where: {
-                        if case .pdf(_, let pIdx) = $0.kind { return pIdx == pdfIndex }
-                        return false
-                    }) {
-                        collected.append(PDFOutlineEntry(title: title, pageIndex: mappedIndex, depth: depth))
-                    }
-                }
-                walk(child, depth: depth + 1)
+    private func uniquePDFFilenames() -> [String] {
+        var seen: Set<String> = []
+        var ordered: [String] = []
+        for page in pages {
+            if case .pdf(let filename, _) = page.kind, seen.insert(filename).inserted {
+                ordered.append(filename)
             }
         }
-        walk(root, depth: 0)
+        return ordered
+    }
+
+    private func loadOutline() {
+        let filenames = uniquePDFFilenames()
+        guard !filenames.isEmpty else { return }
+
+        var collected: [PDFOutlineEntry] = []
+        for filename in filenames {
+            guard let doc = store.pdfDocument(for: filename, in: note.id),
+                  let root = doc.outlineRoot else { continue }
+
+            func walk(_ item: PDFOutline, depth: Int) {
+                for idx in 0..<item.numberOfChildren {
+                    guard let child = item.child(at: idx) else { continue }
+                    if let title = child.label,
+                       let destPage = child.destination?.page {
+                        let pdfIndex = doc.index(for: destPage)
+                        if let mappedIndex = pages.firstIndex(where: {
+                            if case .pdf(let fn, let pIdx) = $0.kind {
+                                return fn == filename && pIdx == pdfIndex
+                            }
+                            return false
+                        }) {
+                            collected.append(PDFOutlineEntry(title: title, pageIndex: mappedIndex, depth: depth))
+                        }
+                    }
+                    walk(child, depth: depth + 1)
+                }
+            }
+            walk(root, depth: 0)
+        }
         outlineEntries = collected
     }
 
     private func runPDFSearch() {
         let q = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !q.isEmpty, note.hasPDF,
-              let doc = store.pdfDocument(for: "source.pdf", in: note.id) else {
+        let filenames = uniquePDFFilenames()
+        guard !q.isEmpty, !filenames.isEmpty else {
             searchHits = []
             return
         }
-        let selections = doc.findString(q, withOptions: .caseInsensitive)
         var hits: [PDFSearchHit] = []
-        for sel in selections.prefix(120) {
-            guard let pdfPage = sel.pages.first else { continue }
-            let pdfIndex = doc.index(for: pdfPage)
-            guard let mappedIndex = pages.firstIndex(where: {
-                if case .pdf(_, let pIdx) = $0.kind { return pIdx == pdfIndex }
-                return false
-            }) else { continue }
-            let context = (pdfPage.string ?? sel.string ?? q)
-            let snippet = extractSnippet(for: q, in: context)
-            hits.append(PDFSearchHit(pageIndex: mappedIndex, snippet: snippet))
+        for filename in filenames {
+            guard let doc = store.pdfDocument(for: filename, in: note.id) else { continue }
+            let selections = doc.findString(q, withOptions: .caseInsensitive)
+            for sel in selections.prefix(120) {
+                guard let pdfPage = sel.pages.first else { continue }
+                let pdfIndex = doc.index(for: pdfPage)
+                guard let mappedIndex = pages.firstIndex(where: {
+                    if case .pdf(let fn, let pIdx) = $0.kind {
+                        return fn == filename && pIdx == pdfIndex
+                    }
+                    return false
+                }) else { continue }
+                let context = (pdfPage.string ?? sel.string ?? q)
+                let snippet = extractSnippet(for: q, in: context)
+                hits.append(PDFSearchHit(pageIndex: mappedIndex, snippet: snippet))
+            }
         }
         searchHits = hits
     }

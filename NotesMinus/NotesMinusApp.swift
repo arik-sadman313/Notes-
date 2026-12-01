@@ -12,8 +12,12 @@ struct NotesMinusApp: App {
                 .environmentObject(store)
                 .environmentObject(security)
                 .onOpenURL { url in
-                    if url.pathExtension.lowercased() == "pdf",
-                       let imported = store.importPDF(from: url) {
+                    guard url.pathExtension.lowercased() == "pdf" else { return }
+                    let accessed = url.startAccessingSecurityScopedResource()
+                    defer {
+                        if accessed { url.stopAccessingSecurityScopedResource() }
+                    }
+                    if let imported = store.importPDF(from: url) {
                         pendingOpenNoteID = imported.id
                     }
                 }

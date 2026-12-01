@@ -4,29 +4,48 @@ import CoreGraphics
 enum PaperTemplate: String, Codable, CaseIterable, Identifiable {
     case blank
     case lined
+    case wideLined
     case grid
+    case largeGrid
     case dotted
     case cornell
+    case musicStaff
+    case isometric
+    case twoColumn
+    case checklist
+    case dailyPlanner
 
     var id: String { rawValue }
 
     var displayName: String {
         switch self {
         case .blank: return "Blank"
-        case .lined: return "Lined"
-        case .grid: return "Grid"
+        case .lined: return "College Ruled"
+        case .wideLined: return "Wide Ruled"
+        case .grid: return "Small Grid"
+        case .largeGrid: return "Large Grid"
         case .dotted: return "Dotted"
-        case .cornell: return "Cornell"
+        case .cornell: return "Cornell Notes"
+        case .musicStaff: return "Music Staff"
+        case .isometric: return "Isometric 3D"
+        case .twoColumn: return "Two Column"
+        case .checklist: return "Checklist"
+        case .dailyPlanner: return "Daily Planner"
         }
     }
 
     var systemImage: String {
         switch self {
         case .blank: return "doc"
-        case .lined: return "line.3.horizontal"
-        case .grid: return "squareshape.split.3x3"
+        case .lined, .wideLined: return "line.3.horizontal"
+        case .grid, .largeGrid: return "squareshape.split.3x3"
         case .dotted: return "circle.grid.3x3"
         case .cornell: return "rectangle.split.2x1"
+        case .musicStaff: return "music.note.list"
+        case .isometric: return "cube.transparent"
+        case .twoColumn: return "rectangle.split.2x1.fill"
+        case .checklist: return "checklist"
+        case .dailyPlanner: return "calendar.day.timeline.left"
         }
     }
 }
@@ -34,7 +53,10 @@ enum PaperTemplate: String, Codable, CaseIterable, Identifiable {
 enum PaperTheme: String, Codable, CaseIterable, Identifiable {
     case white
     case cream
+    case sepia
+    case softBlue
     case dark
+    case amoled
 
     var id: String { rawValue }
 
@@ -42,7 +64,10 @@ enum PaperTheme: String, Codable, CaseIterable, Identifiable {
         switch self {
         case .white: return "White"
         case .cream: return "Cream"
-        case .dark: return "Dark"
+        case .sepia: return "Sepia"
+        case .softBlue: return "Sky Paper"
+        case .dark: return "Dark Slate"
+        case .amoled: return "AMOLED Black"
         }
     }
 
@@ -50,16 +75,26 @@ enum PaperTheme: String, Codable, CaseIterable, Identifiable {
         switch self {
         case .white: return "#FFFFFF"
         case .cream: return "#FAF6EC"
+        case .sepia: return "#F4ECD8"
+        case .softBlue: return "#EEF5FC"
         case .dark: return "#1C1C1E"
+        case .amoled: return "#000000"
         }
     }
 
     var lineHex: String {
         switch self {
-        case .white: return "#D9E1EC"
-        case .cream: return "#DFD6C3"
+        case .white: return "#D4DFEC"
+        case .cream: return "#DFD5C0"
+        case .sepia: return "#D8C9AA"
+        case .softBlue: return "#C6DAEE"
         case .dark: return "#3A3A3C"
+        case .amoled: return "#2C2C2E"
         }
+    }
+
+    var isDark: Bool {
+        self == .dark || self == .amoled
     }
 }
 
@@ -109,10 +144,44 @@ struct AppPreferences: Codable, Equatable {
     var defaultTemplate: PaperTemplate = .lined
     var defaultTheme: PaperTheme = .white
     var defaultOrientation: PageOrientation = .portrait
-    var defaultAllowsFingerDrawing: Bool = false
+    // Enabled by default so finger, mouse/simulator, and Apple Pencil all write immediately
+    var defaultAllowsFingerDrawing: Bool = true
     var scrollDirection: ScrollDirectionMode = .vertical
+    var showQuickColorBar: Bool = true
 
-    private static let key = "NotesMinus.AppPreferences.v1"
+    enum CodingKeys: String, CodingKey {
+        case defaultTemplate, defaultTheme, defaultOrientation
+        case defaultAllowsFingerDrawing, scrollDirection, showQuickColorBar
+    }
+
+    init(
+        defaultTemplate: PaperTemplate = .lined,
+        defaultTheme: PaperTheme = .white,
+        defaultOrientation: PageOrientation = .portrait,
+        defaultAllowsFingerDrawing: Bool = true,
+        scrollDirection: ScrollDirectionMode = .vertical,
+        showQuickColorBar: Bool = true
+    ) {
+        self.defaultTemplate = defaultTemplate
+        self.defaultTheme = defaultTheme
+        self.defaultOrientation = defaultOrientation
+        self.defaultAllowsFingerDrawing = defaultAllowsFingerDrawing
+        self.scrollDirection = scrollDirection
+        self.showQuickColorBar = showQuickColorBar
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        defaultTemplate = try c.decodeIfPresent(PaperTemplate.self, forKey: .defaultTemplate) ?? .lined
+        defaultTheme = try c.decodeIfPresent(PaperTheme.self, forKey: .defaultTheme) ?? .white
+        defaultOrientation = try c.decodeIfPresent(PageOrientation.self, forKey: .defaultOrientation) ?? .portrait
+        defaultAllowsFingerDrawing = try c.decodeIfPresent(Bool.self, forKey: .defaultAllowsFingerDrawing) ?? true
+        scrollDirection = try c.decodeIfPresent(ScrollDirectionMode.self, forKey: .scrollDirection) ?? .vertical
+        showQuickColorBar = try c.decodeIfPresent(Bool.self, forKey: .showQuickColorBar) ?? true
+    }
+
+    // Bumped key v2 so previous broken false default does not lock out existing users
+    private static let key = "NotesMinus.AppPreferences.v2"
 
     static func load() -> AppPreferences {
         guard let data = UserDefaults.standard.data(forKey: key),
@@ -139,17 +208,21 @@ struct CoverStyle: Codable, Hashable, Identifiable {
     var name: String
     var primaryHex: String
     var secondaryHex: String
-    var pattern: String // "classic", "gradient", "minimal", "stripe"
+    var pattern: String // "classic", "gradient", "minimal", "stripe", "composition", "ribbon", "blueprint", "geometric"
 
     static let presets: [CoverStyle] = [
         CoverStyle(id: "midnight", name: "Midnight Blue", primaryHex: "#1E3A5F", secondaryHex: "#3A6EA5", pattern: "classic"),
         CoverStyle(id: "forest", name: "Forest Green", primaryHex: "#1F4E3D", secondaryHex: "#3B7A57", pattern: "classic"),
-        CoverStyle(id: "burgundy", name: "Burgundy", primaryHex: "#6E1D2A", secondaryHex: "#A4384A", pattern: "classic"),
+        CoverStyle(id: "burgundy", name: "Crimson Wine", primaryHex: "#6E1D2A", secondaryHex: "#A4384A", pattern: "ribbon"),
         CoverStyle(id: "ochre", name: "Warm Amber", primaryHex: "#B5651D", secondaryHex: "#E09F3E", pattern: "gradient"),
         CoverStyle(id: "lavender", name: "Soft Lavender", primaryHex: "#6B5B95", secondaryHex: "#A29BFE", pattern: "gradient"),
         CoverStyle(id: "slate", name: "Slate Minimal", primaryHex: "#2C2C2E", secondaryHex: "#48484A", pattern: "minimal"),
         CoverStyle(id: "sage", name: "Sage Stripe", primaryHex: "#4A7C59", secondaryHex: "#8FC0A9", pattern: "stripe"),
-        CoverStyle(id: "coral", name: "Coral Sunset", primaryHex: "#E05A47", secondaryHex: "#F4A261", pattern: "gradient")
+        CoverStyle(id: "coral", name: "Coral Sunset", primaryHex: "#E05A47", secondaryHex: "#F4A261", pattern: "gradient"),
+        CoverStyle(id: "composition", name: "Composition Black", primaryHex: "#212124", secondaryHex: "#E5E5EA", pattern: "composition"),
+        CoverStyle(id: "blueprint", name: "Blueprint Indigo", primaryHex: "#123466", secondaryHex: "#4D8FAC", pattern: "blueprint"),
+        CoverStyle(id: "terracotta", name: "Terracotta Geo", primaryHex: "#9E3B2B", secondaryHex: "#E79D7C", pattern: "geometric"),
+        CoverStyle(id: "nordic", name: "Nordic Teal", primaryHex: "#155E63", secondaryHex: "#76B39D", pattern: "ribbon")
     ]
 }
 
@@ -263,6 +336,117 @@ struct RevealerAnnotation: Codable, Identifiable, Hashable {
             y = newValue.origin.y
             width = max(28, newValue.size.width)
             height = max(18, newValue.size.height)
+        }
+    }
+}
+
+enum StampKind: String, Codable, CaseIterable, Identifiable {
+    case table3x3
+    case table4x4
+    case table2x5
+    case coordinateAxes
+    case numberLine
+    case rightTriangle
+    case equilateralTriangle
+    case cube3D
+    case cylinder3D
+    case benzeneRing
+    case hexagon
+    case arrowRight
+    case doubleArrow
+    case calloutBubble
+    case starBadge
+    case checkmarkBadge
+
+    var id: String { rawValue }
+
+    var displayName: String {
+        switch self {
+        case .table3x3: return "3x3 Table"
+        case .table4x4: return "4x4 Table"
+        case .table2x5: return "2x5 Table"
+        case .coordinateAxes: return "X-Y Axes"
+        case .numberLine: return "Number Line"
+        case .rightTriangle: return "Right Triangle"
+        case .equilateralTriangle: return "Triangle"
+        case .cube3D: return "3D Cube"
+        case .cylinder3D: return "Cylinder"
+        case .benzeneRing: return "Benzene Ring"
+        case .hexagon: return "Hexagon"
+        case .arrowRight: return "Arrow"
+        case .doubleArrow: return "Two-Way Arrow"
+        case .calloutBubble: return "Callout"
+        case .starBadge: return "Star"
+        case .checkmarkBadge: return "Check Badge"
+        }
+    }
+
+    var category: String {
+        switch self {
+        case .table3x3, .table4x4, .table2x5:
+            return "Tables"
+        case .coordinateAxes, .numberLine, .rightTriangle, .equilateralTriangle, .cube3D, .cylinder3D:
+            return "Math & Geometry"
+        case .benzeneRing, .hexagon:
+            return "Chemistry"
+        case .arrowRight, .doubleArrow, .calloutBubble, .starBadge, .checkmarkBadge:
+            return "Callouts & Badges"
+        }
+    }
+
+    var defaultSize: CGSize {
+        switch self {
+        case .table3x3: return CGSize(width: 240, height: 160)
+        case .table4x4: return CGSize(width: 280, height: 200)
+        case .table2x5: return CGSize(width: 200, height: 220)
+        case .coordinateAxes: return CGSize(width: 220, height: 220)
+        case .numberLine: return CGSize(width: 260, height: 70)
+        case .cube3D, .cylinder3D: return CGSize(width: 150, height: 150)
+        case .arrowRight, .doubleArrow: return CGSize(width: 170, height: 56)
+        case .calloutBubble: return CGSize(width: 200, height: 120)
+        default: return CGSize(width: 140, height: 140)
+        }
+    }
+}
+
+struct StampAnnotation: Codable, Identifiable, Hashable {
+    var id: UUID
+    var kind: StampKind
+    var x: CGFloat
+    var y: CGFloat
+    var width: CGFloat
+    var height: CGFloat
+    var colorHex: String
+    var lineWidth: CGFloat
+
+    init(
+        id: UUID = UUID(),
+        kind: StampKind,
+        x: CGFloat,
+        y: CGFloat,
+        width: CGFloat? = nil,
+        height: CGFloat? = nil,
+        colorHex: String = "#1C1C1E",
+        lineWidth: CGFloat = 2.2
+    ) {
+        let def = kind.defaultSize
+        self.id = id
+        self.kind = kind
+        self.x = x
+        self.y = y
+        self.width = max(44, width ?? def.width)
+        self.height = max(40, height ?? def.height)
+        self.colorHex = colorHex
+        self.lineWidth = lineWidth
+    }
+
+    var frame: CGRect {
+        get { CGRect(x: x, y: y, width: width, height: height) }
+        set {
+            x = newValue.origin.x
+            y = newValue.origin.y
+            width = max(44, newValue.size.width)
+            height = max(40, newValue.size.height)
         }
     }
 }
@@ -574,7 +758,7 @@ struct TextBoxAnnotation: Codable, Identifiable, Hashable {
 
     init(
         id: UUID = UUID(),
-        text: String = "Tap to edit",
+        text: String = "",
         x: CGFloat,
         y: CGFloat,
         width: CGFloat = 240,
@@ -671,10 +855,14 @@ struct NotePage: Codable, Identifiable, Hashable {
     var images: [ImageAnnotation]
     var customStrokes: [CustomStrokeAnnotation]
     var revealers: [RevealerAnnotation]
+    var stamps: [StampAnnotation]
     var isBookmarked: Bool
+    var pdfDarkFilter: Bool
+    var rightNoteMargin: CGFloat
 
     enum CodingKeys: String, CodingKey {
-        case id, kind, width, height, drawingFilename, textBoxes, images, customStrokes, revealers, isBookmarked
+        case id, kind, width, height, drawingFilename, textBoxes, images
+        case customStrokes, revealers, stamps, isBookmarked, pdfDarkFilter, rightNoteMargin
     }
 
     init(
@@ -687,7 +875,10 @@ struct NotePage: Codable, Identifiable, Hashable {
         images: [ImageAnnotation] = [],
         customStrokes: [CustomStrokeAnnotation] = [],
         revealers: [RevealerAnnotation] = [],
-        isBookmarked: Bool = false
+        stamps: [StampAnnotation] = [],
+        isBookmarked: Bool = false,
+        pdfDarkFilter: Bool = false,
+        rightNoteMargin: CGFloat = 0
     ) {
         self.id = id
         self.kind = kind
@@ -698,7 +889,10 @@ struct NotePage: Codable, Identifiable, Hashable {
         self.images = images
         self.customStrokes = customStrokes
         self.revealers = revealers
+        self.stamps = stamps
         self.isBookmarked = isBookmarked
+        self.pdfDarkFilter = pdfDarkFilter
+        self.rightNoteMargin = rightNoteMargin
     }
 
     init(from decoder: Decoder) throws {
@@ -712,10 +906,17 @@ struct NotePage: Codable, Identifiable, Hashable {
         images = try container.decodeIfPresent([ImageAnnotation].self, forKey: .images) ?? []
         customStrokes = try container.decodeIfPresent([CustomStrokeAnnotation].self, forKey: .customStrokes) ?? []
         revealers = try container.decodeIfPresent([RevealerAnnotation].self, forKey: .revealers) ?? []
+        stamps = try container.decodeIfPresent([StampAnnotation].self, forKey: .stamps) ?? []
         isBookmarked = try container.decodeIfPresent(Bool.self, forKey: .isBookmarked) ?? false
+        pdfDarkFilter = try container.decodeIfPresent(Bool.self, forKey: .pdfDarkFilter) ?? false
+        rightNoteMargin = try container.decodeIfPresent(CGFloat.self, forKey: .rightNoteMargin) ?? 0
     }
 
     var size: CGSize {
+        CGSize(width: width + rightNoteMargin, height: height)
+    }
+
+    var baseContentSize: CGSize {
         CGSize(width: width, height: height)
     }
 }
@@ -833,7 +1034,7 @@ enum EditorToolMode: String, CaseIterable, Identifiable {
     var label: String {
         switch self {
         case .draw: return "Draw"
-        case .pan: return "Pan"
+        case .pan: return "Select"
         case .text: return "Text"
         }
     }
@@ -841,7 +1042,7 @@ enum EditorToolMode: String, CaseIterable, Identifiable {
     var systemImage: String {
         switch self {
         case .draw: return "pencil.tip"
-        case .pan: return "hand.draw"
+        case .pan: return "hand.point.up.left"
         case .text: return "textbox"
         }
     }

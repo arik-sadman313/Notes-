@@ -50,6 +50,8 @@ struct SettingsSheet: View {
                     }
 
                     Toggle("Allow Finger Drawing by Default", isOn: $store.preferences.defaultAllowsFingerDrawing)
+
+                    Toggle("Show Quick Color & Size Bar", isOn: $store.preferences.showQuickColorBar)
                 }
 
                 Section {
@@ -102,7 +104,7 @@ struct SettingsSheet: View {
                     HStack {
                         Text("Version")
                         Spacer()
-                        Text("1.3.0")
+                        Text("2.0.0")
                             .foregroundStyle(.secondary)
                     }
                 }

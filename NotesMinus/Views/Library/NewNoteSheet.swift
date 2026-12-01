@@ -9,9 +9,9 @@ struct NewNoteSheet: View {
 
     @State private var title: String = ""
     @State private var selectedFolderID: UUID?
-    @State private var template: PaperTemplate = .lined
-    @State private var theme: PaperTheme = .white
-    @State private var orientation: PageOrientation = .portrait
+    @State private var template: PaperTemplate
+    @State private var theme: PaperTheme
+    @State private var orientation: PageOrientation
 
     init(
         folders: [Folder],
@@ -38,27 +38,40 @@ struct NewNoteSheet: View {
 
                     if !folders.isEmpty {
                         Picker("Folder", selection: $selectedFolderID) {
-                            Text("None").tag(UUID?.none)
+                            Text("All Notes (No Folder)").tag(UUID?.none)
                             ForEach(folders) { folder in
-                                Text(folder.name).tag(UUID?.some(folder.id))
+                                Label(folder.name, systemImage: "folder.fill")
+                                    .tag(UUID?.some(folder.id))
                             }
                         }
                     }
                 }
 
-                Section("Paper Template") {
-                    Picker("Pattern", selection: $template) {
-                        ForEach(PaperTemplate.allCases) { item in
-                            Label(item.displayName, systemImage: item.systemImage).tag(item)
+                Section("Paper Theme & Size") {
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 12) {
+                            ForEach(PaperTheme.allCases) { item in
+                                Button {
+                                    theme = item
+                                } label: {
+                                    VStack(spacing: 4) {
+                                        RoundedRectangle(cornerRadius: 8)
+                                            .fill(Color(UIColor(hex: item.backgroundHex)))
+                                            .frame(width: 52, height: 36)
+                                            .overlay(
+                                                RoundedRectangle(cornerRadius: 8)
+                                                    .stroke(theme == item ? Color.accentColor : Color.secondary.opacity(0.35), lineWidth: theme == item ? 2.5 : 1)
+                                            )
+                                        Text(item.displayName)
+                                            .font(.caption2)
+                                            .foregroundStyle(.primary)
+                                    }
+                                }
+                                .buttonStyle(.plain)
+                            }
                         }
+                        .padding(.vertical, 4)
                     }
-
-                    Picker("Color", selection: $theme) {
-                        ForEach(PaperTheme.allCases) { item in
-                            Text(item.displayName).tag(item)
-                        }
-                    }
-                    .pickerStyle(.segmented)
 
                     Picker("Orientation", selection: $orientation) {
                         ForEach(PageOrientation.allCases) { item in
@@ -67,8 +80,33 @@ struct NewNoteSheet: View {
                     }
                     .pickerStyle(.segmented)
                 }
+
+                Section("Paper Template") {
+                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 84, maximum: 108), spacing: 10)], spacing: 12) {
+                        ForEach(PaperTemplate.allCases) { item in
+                            Button {
+                                template = item
+                            } label: {
+                                VStack(spacing: 5) {
+                                    PaperTemplatePreviewThumbnail(template: item, theme: theme)
+                                        .frame(height: 102)
+                                        .overlay(
+                                            RoundedRectangle(cornerRadius: 8)
+                                                .stroke(template == item ? Color.accentColor : Color.clear, lineWidth: 2.5)
+                                        )
+                                    Text(item.displayName)
+                                        .font(.caption2.weight(template == item ? .bold : .medium))
+                                        .foregroundStyle(template == item ? Color.accentColor : .primary)
+                                        .lineLimit(1)
+                                }
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                    .padding(.vertical, 6)
+                }
             }
-            .navigationTitle("New Note")
+            .navigationTitle("New Notebook")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
@@ -79,6 +117,7 @@ struct NewNoteSheet: View {
                         onCreate(title, selectedFolderID, template, theme, orientation)
                         dismiss()
                     }
+                    .fontWeight(.semibold)
                 }
             }
         }

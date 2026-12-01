@@ -187,46 +187,57 @@ struct LibraryView: View {
                 Group {
                     if activeFilter == .flashcards {
                         FlashcardsLibraryView()
-                    } else if displayedNotes.isEmpty {
-                        ContentUnavailableView {
-                            Label(emptyStateTitle, systemImage: emptyStateIcon)
-                        } description: {
-                            Text(emptyStateSubtitle)
-                        } actions: {
-                            if activeFilter != .trash {
-                                Button("Create Notebook") {
-                                    showingNewNoteSheet = true
-                                }
-                                .buttonStyle(.borderedProminent)
-                            }
-                        }
                     } else {
                         ScrollView {
-                            LazyVGrid(columns: gridColumns, spacing: 22) {
-                                ForEach(displayedNotes) { note in
-                                    NoteCardView(
-                                        note: note,
-                                        thumbnailURL: store.thumbnailURL(for: note.id)
-                                    )
-                                    .contentShape(Rectangle())
-                                    .onTapGesture {
-                                        if note.isTrashed {
-                                            store.restoreFromTrash(id: note.id)
-                                        } else {
-                                            handleOpenNote(note)
+                            VStack(alignment: .leading, spacing: 18) {
+                                if activeFilter != .trash {
+                                    quickActionStrip
+                                }
+
+                                if displayedNotes.isEmpty {
+                                    ContentUnavailableView {
+                                        Label(emptyStateTitle, systemImage: emptyStateIcon)
+                                    } description: {
+                                        Text(emptyStateSubtitle)
+                                    } actions: {
+                                        if activeFilter != .trash {
+                                            Button("Create Notebook") {
+                                                showingNewNoteSheet = true
+                                            }
+                                            .buttonStyle(.borderedProminent)
                                         }
                                     }
-                                    .contextMenu {
-                                        if note.isTrashed {
-                                            trashContextMenu(for: note)
-                                        } else {
-                                            noteContextMenu(for: note)
+                                    .frame(maxWidth: .infinity, minHeight: 280)
+                                } else {
+                                    LazyVGrid(columns: gridColumns, spacing: 22) {
+                                        ForEach(displayedNotes) { note in
+                                            NoteCardView(
+                                                note: note,
+                                                thumbnailURL: store.thumbnailURL(for: note.id)
+                                            )
+                                            .contentShape(Rectangle())
+                                            .onTapGesture {
+                                                if note.isTrashed {
+                                                    store.restoreFromTrash(id: note.id)
+                                                } else {
+                                                    handleOpenNote(note)
+                                                }
+                                            }
+                                            .contextMenu {
+                                                if note.isTrashed {
+                                                    trashContextMenu(for: note)
+                                                } else {
+                                                    noteContextMenu(for: note)
+                                                }
+                                            }
                                         }
                                     }
+                                    .padding(.horizontal)
                                 }
                             }
-                            .padding()
+                            .padding(.vertical, 12)
                         }
+                        .background(Color(.systemGroupedBackground))
                     }
                 }
                 .navigationTitle(navigationTitle)
@@ -490,6 +501,59 @@ struct LibraryView: View {
         pendingOpenNoteID = nil
     }
 
+    private var quickActionStrip: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 12) {
+                QuickActionTile(
+                    title: "New Notebook",
+                    subtitle: "12 Templates",
+                    systemImage: "note.text.badge.plus",
+                    tint: .blue
+                ) {
+                    showingNewNoteSheet = true
+                }
+
+                QuickActionTile(
+                    title: "Import PDF",
+                    subtitle: "Markup & Search",
+                    systemImage: "doc.badge.plus",
+                    tint: .orange
+                ) {
+                    showingPDFImporter = true
+                }
+
+                QuickActionTile(
+                    title: "Mind Map",
+                    subtitle: "Branch & Export",
+                    systemImage: "point.3.connected.trianglepath.dotted",
+                    tint: .purple
+                ) {
+                    newMindMapTitle = ""
+                    showingNewMindMapAlert = true
+                }
+
+                QuickActionTile(
+                    title: "Wi-Fi Transfer",
+                    subtitle: "Send from PC",
+                    systemImage: "wifi",
+                    tint: .green
+                ) {
+                    showingWiFiImport = true
+                }
+
+                QuickActionTile(
+                    title: "Flashcards",
+                    subtitle: "\(store.flashcardDecks.count) Decks",
+                    systemImage: "rectangle.on.rectangle.angled",
+                    tint: .pink
+                ) {
+                    selectedFilter = .flashcards
+                }
+            }
+            .padding(.horizontal)
+        }
+    }
+
     private var emptyStateTitle: String {
         switch activeFilter {
         case .trash: return "Trash is Empty"
@@ -655,6 +719,44 @@ struct LibraryView: View {
         } label: {
             Label("Move to Trash", systemImage: "trash")
         }
+    }
+}
+
+private struct QuickActionTile: View {
+    let title: String
+    let subtitle: String
+    let systemImage: String
+    let tint: Color
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 10) {
+                Image(systemName: systemImage)
+                    .font(.title3.weight(.semibold))
+                    .foregroundStyle(.white)
+                    .frame(width: 38, height: 38)
+                    .background(tint.gradient, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(title)
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(.primary)
+                    Text(subtitle)
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                }
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 10)
+            .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .stroke(Color.primary.opacity(0.06), lineWidth: 1)
+            )
+            .shadow(color: .black.opacity(0.04), radius: 4, y: 2)
+        }
+        .buttonStyle(.plain)
     }
 }
 

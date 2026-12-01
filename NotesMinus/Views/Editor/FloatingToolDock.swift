@@ -4,14 +4,21 @@ struct FloatingToolDock: View {
     @Binding var dockState: ToolDockState
     @Binding var isRulerActive: Bool
     @Binding var isCollapsed: Bool
+    var showQuickColorBar: Bool = true
+    var onInsertTextBox: (() -> Void)? = nil
+    var onInsertStickyNote: (() -> Void)? = nil
+    var onOpenStamps: (() -> Void)? = nil
+    var onInsertPhoto: (() -> Void)? = nil
 
     @State private var showingStylePopover = false
     @State private var showingSettingsPopover = false
 
     private let quickColors = [
-        "#1C1C1E", "#636366", "#007AFF", "#FF3B30",
-        "#34C759", "#FF9500", "#AF52DE", "#FFD60A"
+        "#1C1C1E", "#007AFF", "#FF3B30", "#34C759",
+        "#FF9500", "#AF52DE", "#FFD60A"
     ]
+
+    private let quickWidths: [CGFloat] = [2.0, 4.0, 8.0, 15.0]
 
     private var selectedSlotBinding: Binding<DockToolSlot> {
         Binding(
@@ -24,8 +31,33 @@ struct FloatingToolDock: View {
         )
     }
 
+    private var activeColorBinding: Binding<Color> {
+        Binding(
+            get: { Color(UIColor(hex: dockState.selectedSlot.colorHex)) },
+            set: { newColor in
+                if let idx = dockState.slots.firstIndex(where: { $0.id == dockState.selectedSlot.id }) {
+                    dockState.slots[idx].colorHex = UIColor(newColor).hexString
+                }
+            }
+        )
+    }
+
     var body: some View {
-        if isCollapsed {
+        if dockState.useSystemToolPicker {
+            HStack(spacing: 8) {
+                Button {
+                    dockState.useSystemToolPicker = false
+                } label: {
+                    Label("Switch to Notes- Pens", systemImage: "wand.and.stars")
+                        .font(.caption.weight(.semibold))
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 8)
+                        .background(.ultraThickMaterial, in: Capsule())
+                        .shadow(color: .black.opacity(0.15), radius: 8, y: 3)
+                }
+                .buttonStyle(.plain)
+            }
+        } else if isCollapsed {
             Button {
                 withAnimation(.spring(response: 0.25)) {
                     isCollapsed = false
@@ -46,7 +78,66 @@ struct FloatingToolDock: View {
             }
             .buttonStyle(.plain)
         } else {
-            VStack(spacing: 8) {
+            VStack(spacing: 6) {
+                // Quick 1-Tap Color Swatch + Stroke Thickness + Insert Bar
+                if showQuickColorBar && dockState.selectedSlot.kind.supportsColorAndWidth {
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 8) {
+                            ForEach(quickColors.prefix(6), id: \.self) { hex in
+                                Button {
+                                    if let idx = dockState.slots.firstIndex(where: { $0.id == dockState.selectedSlot.id }) {
+                                        dockState.slots[idx].colorHex = hex
+                                    }
+                                } label: {
+                                    Circle()
+                                        .fill(Color(UIColor(hex: hex)))
+                                        .frame(width: 20, height: 20)
+                                        .overlay(
+                                            Circle()
+                                                .stroke(
+                                                    dockState.selectedSlot.colorHex == hex ? Color.accentColor : Color.primary.opacity(0.18),
+                                                    lineWidth: dockState.selectedSlot.colorHex == hex ? 2.5 : 1
+                                                )
+                                        )
+                                }
+                                .buttonStyle(.plain)
+                            }
+
+                            ColorPicker("", selection: activeColorBinding, supportsOpacity: false)
+                                .labelsHidden()
+                                .frame(width: 22, height: 22)
+
+                            Divider()
+                                .frame(height: 18)
+
+                            ForEach(quickWidths, id: \.self) { width in
+                                let isMatch = abs(dockState.selectedSlot.width - width) < 1.2
+                                Button {
+                                    if let idx = dockState.slots.firstIndex(where: { $0.id == dockState.selectedSlot.id }) {
+                                        dockState.slots[idx].width = width
+                                    }
+                                } label: {
+                                    ZStack {
+                                        Circle()
+                                            .fill(isMatch ? Color.accentColor.opacity(0.2) : Color.clear)
+                                            .frame(width: 26, height: 26)
+                                        Circle()
+                                            .fill(Color(UIColor(hex: dockState.selectedSlot.colorHex)))
+                                            .frame(width: max(4, min(14, width * 0.9)), height: max(4, min(14, width * 0.9)))
+                                    }
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 5)
+                    }
+                    .background(.ultraThickMaterial, in: Capsule())
+                    .overlay(Capsule().stroke(Color.primary.opacity(0.08), lineWidth: 1))
+                    .shadow(color: .black.opacity(0.10), radius: 8, y: 2)
+                }
+
+                // Main Tool Bar
                 HStack(spacing: 8) {
                     ScrollView(.horizontal, showsIndicators: false) {
                         HStack(spacing: 6) {
@@ -69,12 +160,49 @@ struct FloatingToolDock: View {
                     Divider()
                         .frame(height: 28)
 
+                    Menu {
+                        if let onInsertTextBox {
+                            Button {
+                                onInsertTextBox()
+                            } label: {
+                                Label("Text Box", systemImage: "textbox")
+                            }
+                        }
+                        if let onInsertStickyNote {
+                            Button {
+                                onInsertStickyNote()
+                            } label: {
+                                Label("Sticky Note", systemImage: "note.text")
+                            }
+                        }
+                        if let onOpenStamps {
+                            Button {
+                                onOpenStamps()
+                            } label: {
+                                Label("Shapes, Tables & Math...", systemImage: "square.on.circle")
+                            }
+                        }
+                        if let onInsertPhoto {
+                            Button {
+                                onInsertPhoto()
+                            } label: {
+                                Label("Insert Photo...", systemImage: "photo.badge.plus")
+                            }
+                        }
+                    } label: {
+                        Image(systemName: "plus.circle.fill")
+                            .font(.system(size: 19, weight: .semibold))
+                            .frame(width: 32, height: 32)
+                            .foregroundStyle(Color.accentColor)
+                    }
+                    .help("Insert Objects")
+
                     Button {
                         isRulerActive.toggle()
                     } label: {
                         Image(systemName: "ruler")
                             .font(.system(size: 15, weight: .semibold))
-                            .frame(width: 34, height: 34)
+                            .frame(width: 32, height: 32)
                             .background(isRulerActive ? Color.accentColor.opacity(0.2) : Color.clear, in: Circle())
                             .foregroundStyle(isRulerActive ? Color.accentColor : .primary)
                     }
@@ -87,9 +215,9 @@ struct FloatingToolDock: View {
                         } label: {
                             Circle()
                                 .fill(Color(UIColor(hex: dockState.selectedSlot.colorHex)))
-                                .frame(width: 24, height: 24)
+                                .frame(width: 22, height: 22)
                                 .overlay(Circle().stroke(Color.primary.opacity(0.25), lineWidth: 1.5))
-                                .frame(width: 34, height: 34)
+                                .frame(width: 32, height: 32)
                         }
                         .buttonStyle(.plain)
                         .popover(isPresented: $showingStylePopover) {
@@ -106,7 +234,7 @@ struct FloatingToolDock: View {
                     } label: {
                         Image(systemName: "slider.horizontal.3")
                             .font(.system(size: 15, weight: .semibold))
-                            .frame(width: 34, height: 34)
+                            .frame(width: 32, height: 32)
                     }
                     .buttonStyle(.plain)
                     .popover(isPresented: $showingSettingsPopover) {
@@ -120,7 +248,7 @@ struct FloatingToolDock: View {
                     } label: {
                         Image(systemName: "chevron.down")
                             .font(.caption.weight(.semibold))
-                            .frame(width: 28, height: 34)
+                            .frame(width: 26, height: 32)
                             .foregroundStyle(.secondary)
                     }
                     .buttonStyle(.plain)
@@ -134,7 +262,7 @@ struct FloatingToolDock: View {
                 )
                 .shadow(color: .black.opacity(0.16), radius: 14, y: 5)
             }
-            .frame(maxWidth: 760)
+            .frame(maxWidth: 780)
         }
     }
 }
@@ -272,7 +400,7 @@ private struct ToolBehaviorPopover: View {
                 .font(.headline)
 
             Toggle("Auto-Shape Hold-to-Snap", isOn: $dockState.autoShapeEnabled)
-            Text("Hold still at the end of a stroke to snap into a straight line, circle, oval, or rectangle.")
+            Text("Draw a straight line, circle, oval, or rectangle smoothly to snap it cleanly.")
                 .font(.caption)
                 .foregroundStyle(.secondary)
 
@@ -286,6 +414,15 @@ private struct ToolBehaviorPopover: View {
             Text("Switch between Notes- custom pens (Wavy, Double, Laser, Revealer) and Apple's built-in palette.")
                 .font(.caption)
                 .foregroundStyle(.secondary)
+
+            Divider()
+
+            Button(role: .destructive) {
+                dockState = ToolDockState()
+            } label: {
+                Label("Reset All Pens to Default", systemImage: "arrow.counterclockwise")
+                    .font(.subheadline)
+            }
         }
         .padding(16)
         .frame(width: 280)

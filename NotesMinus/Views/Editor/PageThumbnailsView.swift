@@ -47,6 +47,12 @@ struct PageThumbnailsView: View {
                                 Label("Duplicate Page", systemImage: "plus.square.on.square")
                             }
 
+                            Button {
+                                togglePageOrientation(at: index)
+                            } label: {
+                                Label("Swap Portrait / Landscape", systemImage: "rotate.right")
+                            }
+
                             if pages.count > 1 {
                                 Button(role: .destructive) {
                                     deletePage(at: index)
@@ -118,6 +124,15 @@ struct PageThumbnailsView: View {
         store.savePages(pages, for: note.id)
     }
 
+    private func togglePageOrientation(at index: Int) {
+        guard pages.indices.contains(index) else { return }
+        let w = pages[index].width
+        let h = pages[index].height
+        pages[index].width = h
+        pages[index].height = w
+        store.savePages(pages, for: note.id)
+    }
+
     private func duplicatePage(at index: Int) {
         let source = pages[index]
         let copy = NotePage(
@@ -132,7 +147,9 @@ struct PageThumbnailsView: View {
                     width: $0.width,
                     height: $0.height,
                     fontSize: $0.fontSize,
-                    colorHex: $0.colorHex
+                    colorHex: $0.colorHex,
+                    isBold: $0.isBold,
+                    backgroundHex: $0.backgroundHex
                 )
             },
             images: source.images.map {
@@ -163,7 +180,20 @@ struct PageThumbnailsView: View {
                     colorHex: $0.colorHex,
                     isRevealed: $0.isRevealed
                 )
-            }
+            },
+            stamps: source.stamps.map {
+                StampAnnotation(
+                    kind: $0.kind,
+                    x: $0.x,
+                    y: $0.y,
+                    width: $0.width,
+                    height: $0.height,
+                    colorHex: $0.colorHex,
+                    lineWidth: $0.lineWidth
+                )
+            },
+            pdfDarkFilter: source.pdfDarkFilter,
+            rightNoteMargin: source.rightNoteMargin
         )
         let drawing = store.loadDrawing(for: source, in: note.id)
         store.saveDrawing(drawing, for: copy, in: note.id)

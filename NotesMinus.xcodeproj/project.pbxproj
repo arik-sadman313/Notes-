@@ -30,6 +30,7 @@
 		8F3C504E11CFE4D00B7A1384 /* PageThumbnailsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = DD68025234034849522745CA /* PageThumbnailsView.swift */; };
 		FB6B110C228FA3FD8954D07D /* StudyWidgetsOverlay.swift in Sources */ = {isa = PBXBuildFile; fileRef = BDD6B0978AFE32D6A042C6A1 /* StudyWidgetsOverlay.swift */; };
 		1AC442184877F440A640F86A /* PDFSearchAndOutlineSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = C66A7458F682B48CB156B31D /* PDFSearchAndOutlineSheet.swift */; };
+		C2D3E4F5061728394A5B6C7D /* StampPickerSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = D3E4F5061728394A5B6C7D8E /* StampPickerSheet.swift */; };
 		9A88A6BDDEA1FF4E776873BD /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = D16C382096965361ED874B9C /* Assets.xcassets */; };
 /* End PBXBuildFile section */
 
@@ -58,6 +59,7 @@
 		DD68025234034849522745CA /* PageThumbnailsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "PageThumbnailsView.swift"; path = "NotesMinus/Views/Editor/PageThumbnailsView.swift"; sourceTree = SOURCE_ROOT; };
 		BDD6B0978AFE32D6A042C6A1 /* StudyWidgetsOverlay.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "StudyWidgetsOverlay.swift"; path = "NotesMinus/Views/Editor/StudyWidgetsOverlay.swift"; sourceTree = SOURCE_ROOT; };
 		C66A7458F682B48CB156B31D /* PDFSearchAndOutlineSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "PDFSearchAndOutlineSheet.swift"; path = "NotesMinus/Views/Editor/PDFSearchAndOutlineSheet.swift"; sourceTree = SOURCE_ROOT; };
+		D3E4F5061728394A5B6C7D8E /* StampPickerSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "StampPickerSheet.swift"; path = "NotesMinus/Views/Editor/StampPickerSheet.swift"; sourceTree = SOURCE_ROOT; };
 		D16C382096965361ED874B9C /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; name = "Assets.xcassets"; path = "NotesMinus/Assets.xcassets"; sourceTree = SOURCE_ROOT; };
 		849AC3C571DEA41C96275BEB /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; name = "Info.plist"; path = "NotesMinus/Info.plist"; sourceTree = SOURCE_ROOT; };
 		7E32E4A30C672923E10FE7D6 /* NotesMinus.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = "NotesMinus.app"; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -166,6 +168,7 @@
 				DD68025234034849522745CA /* PageThumbnailsView.swift */,
 				BDD6B0978AFE32D6A042C6A1 /* StudyWidgetsOverlay.swift */,
 				C66A7458F682B48CB156B31D /* PDFSearchAndOutlineSheet.swift */,
+				D3E4F5061728394A5B6C7D8E /* StampPickerSheet.swift */,
 			);
 			name = "Editor";
 			sourceTree = "<group>";
@@ -253,6 +256,7 @@
 				8F3C504E11CFE4D00B7A1384 /* PageThumbnailsView.swift in Sources */,
 				FB6B110C228FA3FD8954D07D /* StudyWidgetsOverlay.swift in Sources */,
 				1AC442184877F440A640F86A /* PDFSearchAndOutlineSheet.swift in Sources */,
+				C2D3E4F5061728394A5B6C7D /* StampPickerSheet.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -299,14 +303,14 @@
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 3;
+				CURRENT_PROJECT_VERSION = 4;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = NotesMinus/Info.plist;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 1.3.0;
+				MARKETING_VERSION = 2.0.0;
 				PRODUCT_BUNDLE_IDENTIFIER = com.notesminus.app;
 				PRODUCT_NAME = NotesMinus;
 				TARGETED_DEVICE_FAMILY = "1,2";
@@ -319,14 +323,14 @@
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 3;
+				CURRENT_PROJECT_VERSION = 4;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = NotesMinus/Info.plist;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 1.3.0;
+				MARKETING_VERSION = 2.0.0;
 				PRODUCT_BUNDLE_IDENTIFIER = com.notesminus.app;
 				PRODUCT_NAME = NotesMinus;
 				TARGETED_DEVICE_FAMILY = "1,2";

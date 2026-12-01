@@ -4,8 +4,19 @@ import PencilKit
 
 enum PDFExporter {
     @MainActor
-    static func exportPDF(note: NoteMetadata, pages: [NotePage], store: LibraryStore) -> URL? {
-        guard !pages.isEmpty else { return nil }
+    static func exportPDF(
+        note: NoteMetadata,
+        pages: [NotePage],
+        store: LibraryStore,
+        pageIndices: [Int]? = nil
+    ) -> URL? {
+        let selectedPages: [NotePage]
+        if let indices = pageIndices {
+            selectedPages = indices.compactMap { pages.indices.contains($0) ? pages[$0] : nil }
+        } else {
+            selectedPages = pages
+        }
+        guard !selectedPages.isEmpty else { return nil }
 
         let safeName = note.title
             .replacingOccurrences(of: "/", with: "-")
@@ -13,7 +24,7 @@ enum PDFExporter {
         let outputURL = FileManager.default.temporaryDirectory
             .appendingPathComponent("\(safeName.isEmpty ? "NotesMinusExport" : safeName)-\(UUID().uuidString.prefix(6)).pdf")
 
-        let firstBounds = CGRect(origin: .zero, size: pages[0].size)
+        let firstBounds = CGRect(origin: .zero, size: selectedPages[0].size)
         let format = UIGraphicsPDFRendererFormat()
         format.documentInfo = [
             kCGPDFContextTitle as String: note.title,
@@ -25,85 +36,122 @@ enum PDFExporter {
 
         do {
             try renderer.writePDF(to: outputURL) { context in
-                for page in pages {
+                for page in selectedPages {
                     let pageBounds = CGRect(origin: .zero, size: page.size)
                     context.beginPage(withBounds: pageBounds, pageInfo: [:])
                     let cg = context.cgContext
-
-                    // 1. Background (paper template or PDF vector page)
-                    switch page.kind {
-                    case .note(let template, let theme):
-                        PaperTemplateRenderer.draw(template: template, theme: theme, in: pageBounds, context: cg)
-
-                    case .pdf(let pdfFilename, let pageIndex):
-                        UIColor.white.setFill()
-                        cg.fill(pageBounds)
-                        let doc: PDFDocument?
-                        if let cached = pdfCache[pdfFilename] {
-                            doc = cached
-                        } else {
-                            let loaded = store.pdfDocument(for: pdfFilename, in: note.id)
-                            if let loaded { pdfCache[pdfFilename] = loaded }
-                            doc = loaded
-                        }
-                        if let pdfPage = doc?.page(at: pageIndex) {
-                            PDFPageRenderer.draw(pdfPage: pdfPage, in: pageBounds, context: cg)
-                        }
-                    }
-
-                    // 2. Inserted images
-                    for imgAnn in page.images {
-                        let url = store.imageURL(filename: imgAnn.filename, in: note.id)
-                        if let uiImg = UIImage(contentsOfFile: url.path) {
-                            uiImg.draw(in: imgAnn.frame)
-                        }
-                    }
-
-                    // 3. Text boxes
-                    for textBox in page.textBoxes {
-                        if let bgHex = textBox.backgroundHex {
-                            let bgPath = UIBezierPath(roundedRect: textBox.frame, cornerRadius: 8)
-                            UIColor(hex: bgHex).withAlphaComponent(0.9).setFill()
-                            bgPath.fill()
-                        }
-                        let font: UIFont = textBox.isBold
-                            ? .boldSystemFont(ofSize: textBox.fontSize)
-                            : .systemFont(ofSize: textBox.fontSize)
-                        let attrs: [NSAttributedString.Key: Any] = [
-                            .font: font,
-                            .foregroundColor: UIColor(hex: textBox.colorHex)
-                        ]
-                        let insetFrame = textBox.frame.insetBy(dx: 6, dy: 6)
-                        (textBox.text as NSString).draw(
-                            with: insetFrame,
-                            options: [.usesLineFragmentOrigin, .usesFontLeading],
-                            attributes: attrs,
-                            context: nil
-                        )
-                    }
-
-                    // 4. Custom line/shape strokes
-                    for stroke in page.customStrokes {
-                        CustomStrokeRenderer.draw(stroke, in: cg)
-                    }
-
-                    // 5. PencilKit strokes
-                    let drawing = store.loadDrawing(for: page, in: note.id)
-                    if !drawing.bounds.isEmpty {
-                        let strokeImage = drawing.image(from: pageBounds, scale: 2.0)
-                        strokeImage.draw(in: pageBounds)
-                    }
-
-                    // 6. Unrevealed study tape bars
-                    for revealer in page.revealers {
-                        CustomStrokeRenderer.drawRevealer(revealer, in: cg, forExport: true)
-                    }
+                    renderPage(page, noteID: note.id, store: store, pdfCache: &pdfCache, in: pageBounds, context: cg)
                 }
             }
             return outputURL
         } catch {
             store.lastErrorMessage = "Failed to export PDF: \(error.localizedDescription)"
             return nil
+        }
+    }
+
+    @MainActor
+    static func exportPageAsImage(note: NoteMetadata, page: NotePage, store: LibraryStore) -> URL? {
+        let pageBounds = CGRect(origin: .zero, size: page.size)
+        let format = UIGraphicsImageRendererFormat.default()
+        format.scale = 2.0
+        let renderer = UIGraphicsImageRenderer(bounds: pageBounds, format: format)
+        var pdfCache: [String: PDFDocument] = [:]
+        let img = renderer.image { ctx in
+            renderPage(page, noteID: note.id, store: store, pdfCache: &pdfCache, in: pageBounds, context: ctx.cgContext)
+        }
+        guard let pngData = img.pngData() else { return nil }
+        let safeName = note.title.replacingOccurrences(of: "/", with: "-")
+        let url = FileManager.default.temporaryDirectory
+            .appendingPathComponent("\(safeName.isEmpty ? "Page" : safeName)-\(UUID().uuidString.prefix(6)).png")
+        do {
+            try pngData.write(to: url, options: .atomic)
+            return url
+        } catch {
+            return nil
+        }
+    }
+
+    @MainActor
+    private static func renderPage(
+        _ page: NotePage,
+        noteID: UUID,
+        store: LibraryStore,
+        pdfCache: inout [String: PDFDocument],
+        in pageBounds: CGRect,
+        context cg: CGContext
+    ) {
+        let baseRect = CGRect(origin: .zero, size: page.baseContentSize)
+
+        switch page.kind {
+        case .note(let template, let theme):
+            PaperTemplateRenderer.draw(template: template, theme: theme, in: pageBounds, context: cg)
+
+        case .pdf(let pdfFilename, let pageIndex):
+            UIColor.white.setFill()
+            cg.fill(pageBounds)
+            let doc: PDFDocument?
+            if let cached = pdfCache[pdfFilename] {
+                doc = cached
+            } else {
+                let loaded = store.pdfDocument(for: pdfFilename, in: noteID)
+                if let loaded { pdfCache[pdfFilename] = loaded }
+                doc = loaded
+            }
+            if let pdfPage = doc?.page(at: pageIndex) {
+                PDFPageRenderer.draw(pdfPage: pdfPage, in: baseRect, context: cg, darkFilter: page.pdfDarkFilter)
+            }
+            if page.rightNoteMargin > 0 {
+                let marginRect = CGRect(x: page.width, y: 0, width: page.rightNoteMargin, height: page.height)
+                PaperTemplateRenderer.drawRightNoteMargin(in: marginRect, context: cg)
+            }
+        }
+
+        for imgAnn in page.images {
+            let url = store.imageURL(filename: imgAnn.filename, in: noteID)
+            if let uiImg = UIImage(contentsOfFile: url.path) {
+                uiImg.draw(in: imgAnn.frame)
+            }
+        }
+
+        for stamp in page.stamps {
+            StampRenderer.draw(stamp, in: stamp.frame, context: cg)
+        }
+
+        for textBox in page.textBoxes {
+            if let bgHex = textBox.backgroundHex {
+                let bgPath = UIBezierPath(roundedRect: textBox.frame, cornerRadius: 8)
+                UIColor(hex: bgHex).withAlphaComponent(0.92).setFill()
+                bgPath.fill()
+            }
+            let font: UIFont = textBox.isBold
+                ? .boldSystemFont(ofSize: textBox.fontSize)
+                : .systemFont(ofSize: textBox.fontSize)
+            let attrs: [NSAttributedString.Key: Any] = [
+                .font: font,
+                .foregroundColor: UIColor(hex: textBox.colorHex)
+            ]
+            let insetFrame = textBox.frame.insetBy(dx: 6, dy: 6)
+            (textBox.text as NSString).draw(
+                with: insetFrame,
+                options: [.usesLineFragmentOrigin, .usesFontLeading],
+                attributes: attrs,
+                context: nil
+            )
+        }
+
+        for stroke in page.customStrokes {
+            CustomStrokeRenderer.draw(stroke, in: cg)
+        }
+
+        let drawing = store.loadDrawing(for: page, in: noteID)
+        if !drawing.bounds.isEmpty {
+            let strokeImage = drawing.image(from: pageBounds, scale: 2.0)
+            strokeImage.draw(in: pageBounds)
+        }
+
+        for revealer in page.revealers {
+            CustomStrokeRenderer.drawRevealer(revealer, in: cg, forExport: true)
         }
     }
 

@@ -16,6 +16,7 @@ struct NotebookCanvasView: UIViewControllerRepresentable {
     @Binding var canUndo: Bool
     @Binding var canRedo: Bool
     @Binding var scrollToPageIndex: Int?
+    var zoomPercent: Binding<Int>? = nil
     var scrollDirection: ScrollDirectionMode = .vertical
     var isBottomDockVisible: Bool = true
     let store: LibraryStore
@@ -89,6 +90,20 @@ struct NotebookCanvasView: UIViewControllerRepresentable {
             }
         }
 
+        func canvasController(_ controller: NotebookCanvasViewController, didChangeZoomPercent percent: Int) {
+            DispatchQueue.main.async {
+                self.parent.zoomPercent?.wrappedValue = percent
+            }
+        }
+
+        func canvasControllerDidFinishPlacingTextBox(_ controller: NotebookCanvasViewController) {
+            DispatchQueue.main.async {
+                if self.parent.toolMode == .text {
+                    self.parent.toolMode = .pan
+                }
+            }
+        }
+
         func canvasControllerDidRequestReturnToPen(_ controller: NotebookCanvasViewController) {
             DispatchQueue.main.async {
                 self.parent.onRequestReturnToPen()
@@ -123,8 +138,32 @@ final class CanvasCommandProxy: ObservableObject {
         controller?.insertImageOnActivePage(filename: filename, imageSize: imageSize)
     }
 
+    func addTextBox(stickyFillHex: String? = nil) {
+        controller?.addTextBoxOnActivePage(stickyFillHex: stickyFillHex)
+    }
+
+    func addStamp(kind: StampKind, colorHex: String) {
+        controller?.addStampOnActivePage(kind: kind, colorHex: colorHex)
+    }
+
+    func setAllRevealers(revealed: Bool) {
+        controller?.setAllRevealersOnActivePage(revealed: revealed)
+    }
+
+    func clearAllRevealers() {
+        controller?.clearAllRevealersOnActivePage()
+    }
+
     func fitToWidth() {
         controller?.zoomToFitWidth(animated: true)
+    }
+
+    func zoomIn() {
+        controller?.stepZoom(factor: 1.25)
+    }
+
+    func zoomOut() {
+        controller?.stepZoom(factor: 0.8)
     }
 
     func clearActivePage() {
@@ -137,6 +176,8 @@ protocol NotebookCanvasViewControllerDelegate: AnyObject {
     func canvasController(_ controller: NotebookCanvasViewController, didUpdatePages pages: [NotePage])
     func canvasController(_ controller: NotebookCanvasViewController, didChangeActivePage index: Int)
     func canvasController(_ controller: NotebookCanvasViewController, didUpdateUndoState canUndo: Bool, canRedo: Bool)
+    func canvasController(_ controller: NotebookCanvasViewController, didChangeZoomPercent percent: Int)
+    func canvasControllerDidFinishPlacingTextBox(_ controller: NotebookCanvasViewController)
     func canvasControllerDidRequestReturnToPen(_ controller: NotebookCanvasViewController)
     func canvasControllerDidToggleEraserByPencilDoubleTap(_ controller: NotebookCanvasViewController)
 }
@@ -159,13 +200,15 @@ final class NotebookCanvasViewController: UIViewController, UIScrollViewDelegate
 
     private var dockState: ToolDockState
     private var toolMode: EditorToolMode = .draw
-    private var allowsFingerDrawing: Bool = false
+    private var allowsFingerDrawing: Bool = true
     private var isToolPickerVisible: Bool = true
     private var isRulerActive: Bool = false
     private var scrollDirection: ScrollDirectionMode = .vertical
     private var isBottomDockVisible: Bool = true
     private var activePageIndex: Int = 0
     private var hasAppliedInitialZoom = false
+    private var pendingScrollToPageIndex: Int?
+    private var isProgrammaticScroll = false
 
     private var pendingDrawings: [UUID: (NotePage, PKDrawing)] = [:]
     private var drawingSaveWorkItems: [UUID: DispatchWorkItem] = [:]
@@ -179,7 +222,7 @@ final class NotebookCanvasViewController: UIViewController, UIScrollViewDelegate
     private var drawingObserver: NSObjectProtocol?
 
     private let pageSpacing: CGFloat = 24
-    private let horizontalPadding: CGFloat = 24
+    private let horizontalPadding: CGFloat = 20
     private let verticalPadding: CGFloat = 24
 
     init(
@@ -219,7 +262,7 @@ final class NotebookCanvasViewController: UIViewController, UIScrollViewDelegate
         scrollView.maximumZoomScale = 4.0
         scrollView.bouncesZoom = true
         scrollView.delaysContentTouches = false
-        scrollView.canCancelContentTouches = true
+        scrollView.canCancelContentTouches = false
         scrollView.keyboardDismissMode = .interactive
         view.addSubview(scrollView)
 
@@ -236,9 +279,13 @@ final class NotebookCanvasViewController: UIViewController, UIScrollViewDelegate
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
         setupToolPickerIfNeeded()
-        if !hasAppliedInitialZoom && !pages.isEmpty {
+        if !hasAppliedInitialZoom && !pages.isEmpty && scrollView.bounds.width > 40 {
             hasAppliedInitialZoom = true
             zoomToFitWidth(animated: false)
+        }
+        if let pending = pendingScrollToPageIndex {
+            pendingScrollToPageIndex = nil
+            scrollToPage(index: pending, animated: false)
         }
         updateVisiblePages()
     }
@@ -250,8 +297,16 @@ final class NotebookCanvasViewController: UIViewController, UIScrollViewDelegate
 
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
+        if !hasAppliedInitialZoom && !pages.isEmpty && scrollView.bounds.width > 40 {
+            hasAppliedInitialZoom = true
+            zoomToFitWidth(animated: false)
+        }
         centerContentIfNeeded()
         updateVisiblePages()
+        if let pending = pendingScrollToPageIndex, scrollView.bounds.width > 40 {
+            pendingScrollToPageIndex = nil
+            scrollToPage(index: pending, animated: false)
+        }
     }
 
     // MARK: - Sync Observers (Split Screen)
@@ -295,7 +350,7 @@ final class NotebookCanvasViewController: UIViewController, UIScrollViewDelegate
     // MARK: - Tool Picker
 
     private func setupToolPickerIfNeeded() {
-        guard toolPicker == nil else { return }
+        guard toolPicker == nil, dockState.useSystemToolPicker else { return }
         toolPicker = PKToolPicker()
         applyToolStateToMountedPages()
     }
@@ -315,6 +370,7 @@ final class NotebookCanvasViewController: UIViewController, UIScrollViewDelegate
         let directionChanged = self.scrollDirection != scrollDirection
         let pagesChanged = self.pages != pages
         let dockVisibilityChanged = self.isBottomDockVisible != isBottomDockVisible
+        let needPickerInit = dockState.useSystemToolPicker && toolPicker == nil
 
         self.toolMode = toolMode
         self.allowsFingerDrawing = allowsFingerDrawing
@@ -323,6 +379,10 @@ final class NotebookCanvasViewController: UIViewController, UIScrollViewDelegate
         self.isRulerActive = isRulerActive
         self.scrollDirection = scrollDirection
         self.isBottomDockVisible = isBottomDockVisible
+
+        if needPickerInit {
+            setupToolPickerIfNeeded()
+        }
 
         if pagesChanged || directionChanged {
             self.pages = pages
@@ -353,27 +413,29 @@ final class NotebookCanvasViewController: UIViewController, UIScrollViewDelegate
         frames.reserveCapacity(pages.count)
 
         if scrollDirection == .vertical {
-            let maxWidth = max(pages.map(\.width).max() ?? 768, 320)
+            let maxWidth = max(pages.map(\.size.width).max() ?? 768, 320)
             let totalWidth = maxWidth + horizontalPadding * 2
             var currentY = verticalPadding
 
             for page in pages {
-                let originX = (totalWidth - page.width) * 0.5
-                frames.append(CGRect(x: originX, y: currentY, width: page.width, height: page.height))
-                currentY += page.height + pageSpacing
+                let sz = page.size
+                let originX = (totalWidth - sz.width) * 0.5
+                frames.append(CGRect(x: originX, y: currentY, width: sz.width, height: sz.height))
+                currentY += sz.height + pageSpacing
             }
 
             let totalHeight = max(200, currentY - pageSpacing + verticalPadding)
             contentView.frame = CGRect(x: 0, y: 0, width: totalWidth, height: totalHeight)
         } else {
-            let maxHeight = max(pages.map(\.height).max() ?? 994, 320)
+            let maxHeight = max(pages.map(\.size.height).max() ?? 994, 320)
             let totalHeight = maxHeight + verticalPadding * 2
             var currentX = horizontalPadding
 
             for page in pages {
-                let originY = (totalHeight - page.height) * 0.5
-                frames.append(CGRect(x: currentX, y: originY, width: page.width, height: page.height))
-                currentX += page.width + pageSpacing
+                let sz = page.size
+                let originY = (totalHeight - sz.height) * 0.5
+                frames.append(CGRect(x: currentX, y: originY, width: sz.width, height: sz.height))
+                currentX += sz.width + pageSpacing
             }
 
             let totalWidth = max(200, currentX - pageSpacing + horizontalPadding)
@@ -412,7 +474,6 @@ final class NotebookCanvasViewController: UIViewController, UIScrollViewDelegate
 
         let activeID = pages.indices.contains(activePageIndex) ? pages[activePageIndex].id : nil
 
-        // Unmount far-away pages if total mounted exceeds 10
         if mountedPages.count > 10 {
             for (idx, page) in pages.enumerated() {
                 guard page.id != activeID,
@@ -426,7 +487,6 @@ final class NotebookCanvasViewController: UIViewController, UIScrollViewDelegate
             }
         }
 
-        // Mount pages entering window
         for (idx, page) in pages.enumerated() {
             let frame = pageFrames[idx]
             let shouldMount = mountRect.intersects(frame) || page.id == activeID
@@ -476,6 +536,11 @@ final class NotebookCanvasViewController: UIViewController, UIScrollViewDelegate
             self?.notifyUndoState()
         }
 
+        container.onTextBoxPlaced = { [weak self] in
+            guard let self else { return }
+            self.delegate?.canvasControllerDidFinishPlacingTextBox(self)
+        }
+
         container.onReturnToPenRequested = { [weak self] in
             guard let self else { return }
             self.delegate?.canvasControllerDidRequestReturnToPen(self)
@@ -496,24 +561,29 @@ final class NotebookCanvasViewController: UIViewController, UIScrollViewDelegate
         let isDrawing = (toolMode == .draw)
         let shouldShowSystemPicker = isDrawing && isToolPickerVisible && dockState.useSystemToolPicker
         container.canvasView.isUserInteractionEnabled = isDrawing
+        container.isDrawModeActive = isDrawing
         container.isTextBoxCreationMode = (toolMode == .text)
         container.setAllowsFingerDrawing(allowsFingerDrawing)
         container.applyToolDockState(dockState)
         container.setRulerActive(isRulerActive)
 
-        toolPicker?.setVisible(shouldShowSystemPicker, forFirstResponder: container.canvasView)
-        toolPicker?.addObserver(container.canvasView)
-        if shouldShowSystemPicker && container.page.id == pages[safe: activePageIndex]?.id {
-            container.canvasView.becomeFirstResponder()
-        } else if !shouldShowSystemPicker && container.canvasView.isFirstResponder {
-            container.canvasView.resignFirstResponder()
+        if let toolPicker {
+            toolPicker.setVisible(shouldShowSystemPicker, forFirstResponder: container.canvasView)
+            toolPicker.addObserver(container.canvasView)
+            if shouldShowSystemPicker && container.page.id == pages[safe: activePageIndex]?.id {
+                container.canvasView.becomeFirstResponder()
+            } else if !shouldShowSystemPicker && container.canvasView.isFirstResponder {
+                container.canvasView.resignFirstResponder()
+            }
         }
     }
 
     private func applyToolStateToMountedPages() {
         let isDrawing = (toolMode == .draw)
-        scrollView.isScrollEnabled = (toolMode != .draw || !allowsFingerDrawing)
-        scrollView.panGestureRecognizer.minimumNumberOfTouches = isDrawing ? 2 : 1
+        scrollView.isScrollEnabled = true
+        let requireTwoFingersToPan = isDrawing && allowsFingerDrawing
+        scrollView.panGestureRecognizer.minimumNumberOfTouches = requireTwoFingersToPan ? 2 : 1
+        scrollView.canCancelContentTouches = !requireTwoFingersToPan
 
         for container in mountedPages.values {
             configureToolState(for: container)
@@ -604,6 +674,26 @@ final class NotebookCanvasViewController: UIViewController, UIScrollViewDelegate
         container.addImageAnnotation(filename: filename, imageSize: imageSize)
     }
 
+    func addTextBoxOnActivePage(stickyFillHex: String?) {
+        guard let container = ensureActivePageMounted() else { return }
+        container.addTextBoxAtCenter(stickyFillHex: stickyFillHex)
+    }
+
+    func addStampOnActivePage(kind: StampKind, colorHex: String) {
+        guard let container = ensureActivePageMounted() else { return }
+        container.addStampAnnotation(kind: kind, colorHex: colorHex)
+    }
+
+    func setAllRevealersOnActivePage(revealed: Bool) {
+        guard let container = ensureActivePageMounted() else { return }
+        container.setAllRevealers(revealed: revealed)
+    }
+
+    func clearAllRevealersOnActivePage() {
+        guard let container = ensureActivePageMounted() else { return }
+        container.clearAllRevealers()
+    }
+
     func clearActivePage() {
         guard let container = ensureActivePageMounted() else { return }
         let hadContent = !container.canvasView.drawing.strokes.isEmpty
@@ -611,6 +701,7 @@ final class NotebookCanvasViewController: UIViewController, UIScrollViewDelegate
             || !container.page.revealers.isEmpty
             || !container.page.textBoxes.isEmpty
             || !container.page.images.isEmpty
+            || !container.page.stamps.isEmpty
         guard hadContent else { return }
 
         container.clearAllContent()
@@ -619,16 +710,28 @@ final class NotebookCanvasViewController: UIViewController, UIScrollViewDelegate
     }
 
     func zoomToFitWidth(animated: Bool) {
-        let targetWidth = pages[safe: activePageIndex]?.width ?? (pages.first?.width ?? 768)
+        guard scrollView.bounds.width > 40 else { return }
+        let targetWidth = pages[safe: activePageIndex]?.size.width ?? (pages.first?.size.width ?? 768)
         let availableWidth = max(240, scrollView.bounds.width - 24)
         let desired = availableWidth / max(1, targetWidth)
         let clamped = max(scrollView.minimumZoomScale, min(scrollView.maximumZoomScale, desired))
         scrollView.setZoomScale(clamped, animated: animated)
         centerContentIfNeeded()
+        delegate?.canvasController(self, didChangeZoomPercent: Int(round(clamped * 100)))
+    }
+
+    func stepZoom(factor: CGFloat) {
+        let target = max(scrollView.minimumZoomScale, min(scrollView.maximumZoomScale, scrollView.zoomScale * factor))
+        scrollView.setZoomScale(target, animated: true)
+        centerContentIfNeeded()
+        delegate?.canvasController(self, didChangeZoomPercent: Int(round(target * 100)))
     }
 
     func scrollToPage(index: Int, animated: Bool) {
-        guard pageFrames.indices.contains(index) else { return }
+        guard pageFrames.indices.contains(index), scrollView.bounds.width > 40 else {
+            pendingScrollToPageIndex = index
+            return
+        }
         let frameInContent = pageFrames[index]
         let scaledFrame = CGRect(
             x: max(0, frameInContent.origin.x * scrollView.zoomScale - 12),
@@ -636,10 +739,14 @@ final class NotebookCanvasViewController: UIViewController, UIScrollViewDelegate
             width: frameInContent.width * scrollView.zoomScale + 24,
             height: min(scrollView.bounds.height, frameInContent.height * scrollView.zoomScale + 24)
         )
+        isProgrammaticScroll = true
         scrollView.scrollRectToVisible(scaledFrame, animated: animated)
         activePageIndex = index
         delegate?.canvasController(self, didChangeActivePage: index)
         updateVisiblePages()
+        DispatchQueue.main.asyncAfter(deadline: .now() + (animated ? 0.35 : 0.05)) { [weak self] in
+            self?.isProgrammaticScroll = false
+        }
     }
 
     private var activeContainer: PageContainerView? {
@@ -668,8 +775,8 @@ final class NotebookCanvasViewController: UIViewController, UIScrollViewDelegate
         let scaledW = contentView.frame.width * scrollView.zoomScale
         let scaledH = contentView.frame.height * scrollView.zoomScale
         let offsetX = max((scrollView.bounds.width - scaledW) * 0.5, 0)
-        let offsetY = max((scrollView.bounds.height - scaledH) * 0.5, 8)
-        let bottomInset: CGFloat = isBottomDockVisible ? 115 : 24
+        let offsetY = max((scrollView.bounds.height - scaledH) * 0.5, 16)
+        let bottomInset: CGFloat = isBottomDockVisible ? 132 : 28
         scrollView.contentInset = UIEdgeInsets(
             top: offsetY,
             left: offsetX,
@@ -679,6 +786,7 @@ final class NotebookCanvasViewController: UIViewController, UIScrollViewDelegate
     }
 
     private func updateActivePageFromScrollOffset() {
+        guard !isProgrammaticScroll else { return }
         let centerInScroll = CGPoint(x: scrollView.bounds.midX, y: scrollView.bounds.midY)
         let centerInContent = scrollView.convert(centerInScroll, to: contentView)
 
@@ -712,6 +820,7 @@ final class NotebookCanvasViewController: UIViewController, UIScrollViewDelegate
     func scrollViewDidZoom(_ scrollView: UIScrollView) {
         centerContentIfNeeded()
         updateVisiblePages()
+        delegate?.canvasController(self, didChangeZoomPercent: Int(round(scrollView.zoomScale * 100)))
     }
 
     func scrollViewDidScroll(_ scrollView: UIScrollView) {

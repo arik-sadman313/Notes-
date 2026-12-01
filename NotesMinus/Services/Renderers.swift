@@ -52,53 +52,25 @@ enum PaperTemplateRenderer {
             break
 
         case .lined:
-            let topMargin: CGFloat = 72
-            let spacing: CGFloat = 32
-            cg.setLineWidth(1.0)
-            var y = topMargin
-            while y < rect.height - 32 {
-                cg.move(to: CGPoint(x: 32, y: y))
-                cg.addLine(to: CGPoint(x: rect.width - 32, y: y))
-                y += spacing
-            }
-            cg.strokePath()
+            drawRuled(rect: rect, spacing: 28, topMargin: 72, leftMargin: 72, lineColor: lineColor, in: cg)
 
-            UIColor.systemRed.withAlphaComponent(0.28).setStroke()
-            cg.setLineWidth(1.2)
-            cg.move(to: CGPoint(x: 72, y: 0))
-            cg.addLine(to: CGPoint(x: 72, y: rect.height))
-            cg.strokePath()
+        case .wideLined:
+            drawRuled(rect: rect, spacing: 38, topMargin: 76, leftMargin: 72, lineColor: lineColor, in: cg)
 
         case .grid:
-            let spacing: CGFloat = 28
-            cg.setLineWidth(0.75)
-            var x: CGFloat = spacing
-            while x < rect.width {
-                cg.move(to: CGPoint(x: x, y: 0))
-                cg.addLine(to: CGPoint(x: x, y: rect.height))
-                x += spacing
-            }
-            var y: CGFloat = spacing
-            while y < rect.height {
-                cg.move(to: CGPoint(x: 0, y: y))
-                cg.addLine(to: CGPoint(x: rect.width, y: y))
-                y += spacing
-            }
-            cg.strokePath()
+            drawGrid(rect: rect, spacing: 24, in: cg)
+
+        case .largeGrid:
+            drawGrid(rect: rect, spacing: 38, in: cg)
 
         case .dotted:
-            let spacing: CGFloat = 28
+            let spacing: CGFloat = 26
             let dotRadius: CGFloat = 1.4
             var y: CGFloat = spacing
-            while y < rect.height - spacing / 2 {
+            while y < rect.height - spacing * 0.5 {
                 var x: CGFloat = spacing
-                while x < rect.width - spacing / 2 {
-                    let dotRect = CGRect(
-                        x: x - dotRadius,
-                        y: y - dotRadius,
-                        width: dotRadius * 2,
-                        height: dotRadius * 2
-                    )
+                while x < rect.width - spacing * 0.5 {
+                    let dotRect = CGRect(x: x - dotRadius, y: y - dotRadius, width: dotRadius * 2, height: dotRadius * 2)
                     cg.fillEllipse(in: dotRect)
                     x += spacing
                 }
@@ -106,10 +78,10 @@ enum PaperTemplateRenderer {
             }
 
         case .cornell:
-            let headerY: CGFloat = 92
+            let headerY: CGFloat = 88
             let cueX: CGFloat = rect.width * 0.28
             let summaryY: CGFloat = rect.height - 150
-            let spacing: CGFloat = 30
+            let spacing: CGFloat = 28
 
             cg.setLineWidth(0.9)
             var y = headerY + spacing
@@ -120,7 +92,7 @@ enum PaperTemplateRenderer {
             }
             cg.strokePath()
 
-            UIColor.systemBlue.withAlphaComponent(0.35).setStroke()
+            UIColor.systemBlue.withAlphaComponent(0.38).setStroke()
             cg.setLineWidth(1.6)
             cg.move(to: CGPoint(x: 24, y: headerY))
             cg.addLine(to: CGPoint(x: rect.width - 24, y: headerY))
@@ -129,21 +101,202 @@ enum PaperTemplateRenderer {
             cg.move(to: CGPoint(x: 24, y: summaryY))
             cg.addLine(to: CGPoint(x: rect.width - 24, y: summaryY))
             cg.strokePath()
+
+        case .musicStaff:
+            let staffLineSpacing: CGFloat = 9
+            let staffGroupSpacing: CGFloat = 54
+            var topY: CGFloat = 82
+            cg.setLineWidth(0.9)
+            while topY + staffLineSpacing * 4 < rect.height - 48 {
+                for line in 0..<5 {
+                    let y = topY + CGFloat(line) * staffLineSpacing
+                    cg.move(to: CGPoint(x: 42, y: y))
+                    cg.addLine(to: CGPoint(x: rect.width - 42, y: y))
+                }
+                cg.strokePath()
+                topY += staffLineSpacing * 4 + staffGroupSpacing
+            }
+
+        case .isometric:
+            let step: CGFloat = 34
+            let dx = step * cos(.pi / 6)
+            let dy = step * sin(.pi / 6)
+            cg.setLineWidth(0.65)
+            // Vertical lines
+            var x: CGFloat = 0
+            while x <= rect.width {
+                cg.move(to: CGPoint(x: x, y: 0))
+                cg.addLine(to: CGPoint(x: x, y: rect.height))
+                x += dx
+            }
+            // Diagonal lines (+30 deg and -30 deg)
+            let slope = dy / max(1, dx)
+            let span = rect.height + rect.width * slope
+            var startY: CGFloat = -rect.width * slope
+            while startY <= span {
+                cg.move(to: CGPoint(x: 0, y: startY))
+                cg.addLine(to: CGPoint(x: rect.width, y: startY + rect.width * slope))
+                cg.move(to: CGPoint(x: 0, y: startY))
+                cg.addLine(to: CGPoint(x: rect.width, y: startY - rect.width * slope))
+                startY += step
+            }
+            cg.strokePath()
+
+        case .twoColumn:
+            let headerY: CGFloat = 78
+            let midX = rect.width * 0.5
+            let spacing: CGFloat = 30
+            cg.setLineWidth(0.9)
+            var y = headerY + spacing
+            while y < rect.height - 32 {
+                cg.move(to: CGPoint(x: 30, y: y))
+                cg.addLine(to: CGPoint(x: rect.width - 30, y: y))
+                y += spacing
+            }
+            cg.strokePath()
+
+            UIColor.systemIndigo.withAlphaComponent(0.35).setStroke()
+            cg.setLineWidth(1.5)
+            cg.move(to: CGPoint(x: 30, y: headerY))
+            cg.addLine(to: CGPoint(x: rect.width - 30, y: headerY))
+            cg.move(to: CGPoint(x: midX, y: 40))
+            cg.addLine(to: CGPoint(x: midX, y: rect.height - 32))
+            cg.strokePath()
+
+        case .checklist:
+            let topMargin: CGFloat = 74
+            let spacing: CGFloat = 34
+            let boxSize: CGFloat = 15
+            cg.setLineWidth(1.0)
+            var y = topMargin
+            while y < rect.height - 36 {
+                let boxRect = CGRect(x: 38, y: y - boxSize - 3, width: boxSize, height: boxSize)
+                cg.stroke(boxRect)
+                cg.move(to: CGPoint(x: 64, y: y))
+                cg.addLine(to: CGPoint(x: rect.width - 34, y: y))
+                y += spacing
+            }
+            cg.strokePath()
+
+        case .dailyPlanner:
+            let headerY: CGFloat = 86
+            let splitX = rect.width * 0.42
+            let rowSpacing: CGFloat = 30
+            cg.setLineWidth(0.9)
+            var y = headerY + rowSpacing
+            var hour = 6
+            let labelAttrs: [NSAttributedString.Key: Any] = [
+                .font: UIFont.monospacedDigitSystemFont(ofSize: 10, weight: .medium),
+                .foregroundColor: theme.isDark ? UIColor.lightGray : UIColor.secondaryLabel
+            ]
+            while y < rect.height - 36 {
+                cg.move(to: CGPoint(x: 28, y: y))
+                cg.addLine(to: CGPoint(x: rect.width - 28, y: y))
+                if hour <= 23 {
+                    let str = String(format: "%02d:00", hour)
+                    (str as NSString).draw(at: CGPoint(x: 32, y: y - 16), withAttributes: labelAttrs)
+                    hour += 1
+                }
+                y += rowSpacing
+            }
+            cg.strokePath()
+
+            // Right grid area + TODAY header
+            UIColor.systemOrange.withAlphaComponent(0.42).setStroke()
+            cg.setLineWidth(1.6)
+            cg.move(to: CGPoint(x: 28, y: headerY))
+            cg.addLine(to: CGPoint(x: rect.width - 28, y: headerY))
+            cg.move(to: CGPoint(x: splitX, y: 40))
+            cg.addLine(to: CGPoint(x: splitX, y: rect.height - 32))
+            cg.strokePath()
+
+            let titleAttrs: [NSAttributedString.Key: Any] = [
+                .font: UIFont.systemFont(ofSize: 13, weight: .bold),
+                .foregroundColor: UIColor.systemOrange
+            ]
+            ("SCHEDULE" as NSString).draw(at: CGPoint(x: 32, y: 58), withAttributes: titleAttrs)
+            ("TODAY / NOTES" as NSString).draw(at: CGPoint(x: splitX + 14, y: 58), withAttributes: titleAttrs)
         }
 
         cg.restoreGState()
     }
+
+    static func drawRightNoteMargin(in marginRect: CGRect, context cg: CGContext) {
+        cg.saveGState()
+        UIColor(hex: "#FBF9F4").setFill()
+        cg.fill(marginRect)
+
+        UIColor.systemGray3.setStroke()
+        cg.setLineWidth(1.2)
+        cg.move(to: CGPoint(x: marginRect.minX, y: marginRect.minY))
+        cg.addLine(to: CGPoint(x: marginRect.minX, y: marginRect.maxY))
+        cg.strokePath()
+
+        UIColor(hex: "#DFE4EA").setStroke()
+        cg.setLineWidth(0.85)
+        var y = marginRect.minY + 56
+        while y < marginRect.maxY - 24 {
+            cg.move(to: CGPoint(x: marginRect.minX + 14, y: y))
+            cg.addLine(to: CGPoint(x: marginRect.maxX - 14, y: y))
+            y += 28
+        }
+        cg.strokePath()
+        cg.restoreGState()
+    }
+
+    private static func drawRuled(
+        rect: CGRect,
+        spacing: CGFloat,
+        topMargin: CGFloat,
+        leftMargin: CGFloat,
+        lineColor: UIColor,
+        in cg: CGContext
+    ) {
+        lineColor.setStroke()
+        cg.setLineWidth(1.0)
+        var y = topMargin
+        while y < rect.height - 28 {
+            cg.move(to: CGPoint(x: 28, y: y))
+            cg.addLine(to: CGPoint(x: rect.width - 28, y: y))
+            y += spacing
+        }
+        cg.strokePath()
+
+        UIColor.systemRed.withAlphaComponent(0.28).setStroke()
+        cg.setLineWidth(1.2)
+        cg.move(to: CGPoint(x: leftMargin, y: 0))
+        cg.addLine(to: CGPoint(x: leftMargin, y: rect.height))
+        cg.strokePath()
+    }
+
+    private static func drawGrid(rect: CGRect, spacing: CGFloat, in cg: CGContext) {
+        cg.setLineWidth(0.75)
+        var x: CGFloat = spacing
+        while x < rect.width {
+            cg.move(to: CGPoint(x: x, y: 0))
+            cg.addLine(to: CGPoint(x: x, y: rect.height))
+            x += spacing
+        }
+        var y: CGFloat = spacing
+        while y < rect.height {
+            cg.move(to: CGPoint(x: 0, y: y))
+            cg.addLine(to: CGPoint(x: rect.width, y: y))
+            y += spacing
+        }
+        cg.strokePath()
+    }
 }
 
 enum PDFPageRenderer {
-    static func draw(pdfPage: PDFPage, in rect: CGRect, context cg: CGContext) {
+    static func draw(pdfPage: PDFPage, in rect: CGRect, context cg: CGContext, darkFilter: Bool = false) {
         cg.saveGState()
-        cg.translateBy(x: 0, y: rect.height)
+        cg.translateBy(x: rect.minX, y: rect.maxY)
         cg.scaleBy(x: 1, y: -1)
+        let localRect = CGRect(origin: .zero, size: rect.size)
         if let cgPage = pdfPage.pageRef {
             let transform = cgPage.getDrawingTransform(
                 .cropBox,
-                rect: CGRect(origin: .zero, size: rect.size),
+                rect: localRect,
                 rotate: 0,
                 preserveAspectRatio: true
             )
@@ -157,6 +310,234 @@ enum PDFPageRenderer {
             pdfPage.draw(with: .cropBox, to: cg)
         }
         cg.restoreGState()
+
+        if darkFilter {
+            cg.saveGState()
+            cg.setBlendMode(.difference)
+            UIColor(white: 0.88, alpha: 1.0).setFill()
+            cg.fill(rect)
+            cg.restoreGState()
+        }
+    }
+}
+
+// MARK: - Vector Stamps (Tables, Math Axes, 3D Shapes, Chemistry, Callouts)
+
+enum StampRenderer {
+    static func draw(_ stamp: StampAnnotation, in rect: CGRect, context cg: CGContext) {
+        cg.saveGState()
+        let color = UIColor(hex: stamp.colorHex)
+        color.setStroke()
+        color.setFill()
+        cg.setLineWidth(stamp.lineWidth)
+        cg.setLineCap(.round)
+        cg.setLineJoin(.round)
+
+        let r = rect.insetBy(dx: 4, dy: 4)
+        switch stamp.kind {
+        case .table3x3:
+            drawTable(rows: 3, cols: 3, in: r, color: color, in: cg)
+        case .table4x4:
+            drawTable(rows: 4, cols: 4, in: r, color: color, in: cg)
+        case .table2x5:
+            drawTable(rows: 5, cols: 2, in: r, color: color, in: cg)
+
+        case .coordinateAxes:
+            let mid = CGPoint(x: r.midX, y: r.midY)
+            cg.move(to: CGPoint(x: r.minX, y: mid.y))
+            cg.addLine(to: CGPoint(x: r.maxX, y: mid.y))
+            cg.move(to: CGPoint(x: mid.x, y: r.minY))
+            cg.addLine(to: CGPoint(x: mid.x, y: r.maxY))
+            // Tick marks
+            let stepX = r.width / 10
+            let stepY = r.height / 10
+            for i in -4...4 where i != 0 {
+                let tx = mid.x + CGFloat(i) * stepX
+                cg.move(to: CGPoint(x: tx, y: mid.y - 4))
+                cg.addLine(to: CGPoint(x: tx, y: mid.y + 4))
+                let ty = mid.y + CGFloat(i) * stepY
+                cg.move(to: CGPoint(x: mid.x - 4, y: ty))
+                cg.addLine(to: CGPoint(x: mid.x + 4, y: ty))
+            }
+            cg.strokePath()
+            drawArrowHead(tip: CGPoint(x: r.maxX, y: mid.y), from: CGPoint(x: r.minX, y: mid.y), in: cg)
+            drawArrowHead(tip: CGPoint(x: mid.x, y: r.minY), from: CGPoint(x: mid.x, y: r.maxY), in: cg)
+
+        case .numberLine:
+            let midY = r.midY
+            cg.move(to: CGPoint(x: r.minX, y: midY))
+            cg.addLine(to: CGPoint(x: r.maxX, y: midY))
+            let ticks = 10
+            let dx = (r.width - 24) / CGFloat(ticks)
+            for i in 0...ticks {
+                let x = r.minX + 12 + CGFloat(i) * dx
+                let h: CGFloat = (i == ticks / 2) ? 9 : 5
+                cg.move(to: CGPoint(x: x, y: midY - h))
+                cg.addLine(to: CGPoint(x: x, y: midY + h))
+            }
+            cg.strokePath()
+            drawArrowHead(tip: CGPoint(x: r.maxX, y: midY), from: CGPoint(x: r.minX, y: midY), in: cg)
+            drawArrowHead(tip: CGPoint(x: r.minX, y: midY), from: CGPoint(x: r.maxX, y: midY), in: cg)
+
+        case .rightTriangle:
+            cg.beginPath()
+            cg.move(to: CGPoint(x: r.minX, y: r.minY))
+            cg.addLine(to: CGPoint(x: r.minX, y: r.maxY))
+            cg.addLine(to: CGPoint(x: r.maxX, y: r.maxY))
+            cg.closePath()
+            cg.strokePath()
+            let sq = min(16, min(r.width, r.height) * 0.2)
+            cg.stroke(CGRect(x: r.minX, y: r.maxY - sq, width: sq, height: sq))
+
+        case .equilateralTriangle:
+            cg.beginPath()
+            cg.move(to: CGPoint(x: r.midX, y: r.minY))
+            cg.addLine(to: CGPoint(x: r.maxX, y: r.maxY))
+            cg.addLine(to: CGPoint(x: r.minX, y: r.maxY))
+            cg.closePath()
+            cg.strokePath()
+
+        case .cube3D:
+            let dx = r.width * 0.26
+            let dy = r.height * 0.22
+            let front = CGRect(x: r.minX, y: r.minY + dy, width: r.width - dx, height: r.height - dy)
+            let back = front.offsetBy(dx: dx, dy: -dy)
+            cg.stroke(front)
+            cg.stroke(back)
+            let corners: [(CGPoint, CGPoint)] = [
+                (CGPoint(x: front.minX, y: front.minY), CGPoint(x: back.minX, y: back.minY)),
+                (CGPoint(x: front.maxX, y: front.minY), CGPoint(x: back.maxX, y: back.minY)),
+                (CGPoint(x: front.maxX, y: front.maxY), CGPoint(x: back.maxX, y: back.maxY)),
+                (CGPoint(x: front.minX, y: front.maxY), CGPoint(x: back.minX, y: back.maxY))
+            ]
+            for (a, b) in corners {
+                cg.move(to: a)
+                cg.addLine(to: b)
+            }
+            cg.strokePath()
+
+        case .cylinder3D:
+            let capH = r.height * 0.24
+            let topOval = CGRect(x: r.minX, y: r.minY, width: r.width, height: capH)
+            let botOval = CGRect(x: r.minX, y: r.maxY - capH, width: r.width, height: capH)
+            cg.strokeEllipse(in: topOval)
+            cg.strokeEllipse(in: botOval)
+            cg.move(to: CGPoint(x: r.minX, y: topOval.midY))
+            cg.addLine(to: CGPoint(x: r.minX, y: botOval.midY))
+            cg.move(to: CGPoint(x: r.maxX, y: topOval.midY))
+            cg.addLine(to: CGPoint(x: r.maxX, y: botOval.midY))
+            cg.strokePath()
+
+        case .benzeneRing:
+            drawPolygon(sides: 6, in: r, rotation: -.pi / 6, in: cg)
+            let innerRadius = min(r.width, r.height) * 0.27
+            let innerRect = CGRect(x: r.midX - innerRadius, y: r.midY - innerRadius, width: innerRadius * 2, height: innerRadius * 2)
+            cg.strokeEllipse(in: innerRect)
+
+        case .hexagon:
+            drawPolygon(sides: 6, in: r, rotation: 0, in: cg)
+
+        case .arrowRight:
+            let p1 = CGPoint(x: r.minX, y: r.midY)
+            let p2 = CGPoint(x: r.maxX, y: r.midY)
+            cg.move(to: p1)
+            cg.addLine(to: p2)
+            cg.strokePath()
+            drawArrowHead(tip: p2, from: p1, in: cg)
+
+        case .doubleArrow:
+            let p1 = CGPoint(x: r.minX, y: r.midY)
+            let p2 = CGPoint(x: r.maxX, y: r.midY)
+            cg.move(to: p1)
+            cg.addLine(to: p2)
+            cg.strokePath()
+            drawArrowHead(tip: p2, from: p1, in: cg)
+            drawArrowHead(tip: p1, from: p2, in: cg)
+
+        case .calloutBubble:
+            let bodyRect = CGRect(x: r.minX, y: r.minY, width: r.width, height: r.height - 16)
+            let path = UIBezierPath(roundedRect: bodyRect, cornerRadius: 12)
+            cg.addPath(path.cgPath)
+            cg.strokePath()
+            cg.beginPath()
+            cg.move(to: CGPoint(x: bodyRect.minX + 24, y: bodyRect.maxY))
+            cg.addLine(to: CGPoint(x: bodyRect.minX + 18, y: r.maxY))
+            cg.addLine(to: CGPoint(x: bodyRect.minX + 40, y: bodyRect.maxY))
+            cg.strokePath()
+
+        case .starBadge:
+            drawStar(points: 5, in: r, in: cg)
+
+        case .checkmarkBadge:
+            cg.strokeEllipse(in: r)
+            cg.beginPath()
+            cg.move(to: CGPoint(x: r.minX + r.width * 0.25, y: r.midY + r.height * 0.04))
+            cg.addLine(to: CGPoint(x: r.minX + r.width * 0.44, y: r.maxY - r.height * 0.28))
+            cg.addLine(to: CGPoint(x: r.maxX - r.width * 0.24, y: r.minY + r.height * 0.28))
+            cg.strokePath()
+        }
+
+        cg.restoreGState()
+    }
+
+    private static func drawTable(rows: Int, cols: Int, in rect: CGRect, color: UIColor, in cg: CGContext) {
+        let rowH = rect.height / CGFloat(rows)
+        let headerRect = CGRect(x: rect.minX, y: rect.minY, width: rect.width, height: rowH)
+        color.withAlphaComponent(0.12).setFill()
+        cg.fill(headerRect)
+
+        cg.stroke(rect)
+        let colW = rect.width / CGFloat(cols)
+        for c in 1..<cols {
+            let x = rect.minX + CGFloat(c) * colW
+            cg.move(to: CGPoint(x: x, y: rect.minY))
+            cg.addLine(to: CGPoint(x: x, y: rect.maxY))
+        }
+        for r in 1..<rows {
+            let y = rect.minY + CGFloat(r) * rowH
+            cg.move(to: CGPoint(x: rect.minX, y: y))
+            cg.addLine(to: CGPoint(x: rect.maxX, y: y))
+        }
+        cg.strokePath()
+    }
+
+    private static func drawArrowHead(tip: CGPoint, from tail: CGPoint, in cg: CGContext) {
+        let angle = atan2(tip.y - tail.y, tip.x - tail.x)
+        let len: CGFloat = 11
+        let spread: CGFloat = .pi / 6
+        cg.beginPath()
+        cg.move(to: CGPoint(x: tip.x - len * cos(angle - spread), y: tip.y - len * sin(angle - spread)))
+        cg.addLine(to: tip)
+        cg.addLine(to: CGPoint(x: tip.x - len * cos(angle + spread), y: tip.y - len * sin(angle + spread)))
+        cg.strokePath()
+    }
+
+    private static func drawPolygon(sides: Int, in rect: CGRect, rotation: CGFloat, in cg: CGContext) {
+        let rad = min(rect.width, rect.height) * 0.48
+        let cx = rect.midX, cy = rect.midY
+        cg.beginPath()
+        for i in 0..<sides {
+            let theta = rotation + CGFloat(i) * (2.0 * .pi / CGFloat(sides))
+            let pt = CGPoint(x: cx + cos(theta) * rad, y: cy + sin(theta) * rad)
+            if i == 0 { cg.move(to: pt) } else { cg.addLine(to: pt) }
+        }
+        cg.closePath()
+        cg.strokePath()
+    }
+
+    private static func drawStar(points: Int, in rect: CGRect, in cg: CGContext) {
+        let outerR = min(rect.width, rect.height) * 0.48
+        let innerR = outerR * 0.42
+        let cx = rect.midX, cy = rect.midY
+        cg.beginPath()
+        for i in 0..<(points * 2) {
+            let rad = (i % 2 == 0) ? outerR : innerR
+            let theta = -.pi / 2 + CGFloat(i) * (.pi / CGFloat(points))
+            let pt = CGPoint(x: cx + cos(theta) * rad, y: cy + sin(theta) * rad)
+            if i == 0 { cg.move(to: pt) } else { cg.addLine(to: pt) }
+        }
+        cg.closePath()
+        cg.strokePath()
     }
 }
 

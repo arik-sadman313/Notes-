@@ -681,14 +681,16 @@ final class LibraryStore: ObservableObject {
 
     private func generateThumbnail(for noteID: UUID, firstPage: NotePage) {
         let targetWidth: CGFloat = 320
-        let scale = targetWidth / max(1, firstPage.width)
-        let thumbSize = CGSize(width: targetWidth, height: max(180, firstPage.height * scale))
+        let totalSize = firstPage.size
+        let scale = targetWidth / max(1, totalSize.width)
+        let thumbSize = CGSize(width: targetWidth, height: max(180, totalSize.height * scale))
 
         let renderer = UIGraphicsImageRenderer(size: thumbSize)
         let img = renderer.image { ctx in
             let cg = ctx.cgContext
             cg.scaleBy(x: scale, y: scale)
-            let pageRect = CGRect(origin: .zero, size: firstPage.size)
+            let pageRect = CGRect(origin: .zero, size: totalSize)
+            let baseRect = CGRect(origin: .zero, size: firstPage.baseContentSize)
 
             switch firstPage.kind {
             case .note(let template, let theme):
@@ -698,8 +700,16 @@ final class LibraryStore: ObservableObject {
                 cg.fill(pageRect)
                 if let doc = pdfDocument(for: pdfFilename, in: noteID),
                    let pdfPage = doc.page(at: pageIndex) {
-                    PDFPageRenderer.draw(pdfPage: pdfPage, in: pageRect, context: cg)
+                    PDFPageRenderer.draw(pdfPage: pdfPage, in: baseRect, context: cg, darkFilter: firstPage.pdfDarkFilter)
                 }
+                if firstPage.rightNoteMargin > 0 {
+                    let marginRect = CGRect(x: firstPage.width, y: 0, width: firstPage.rightNoteMargin, height: firstPage.height)
+                    PaperTemplateRenderer.drawRightNoteMargin(in: marginRect, context: cg)
+                }
+            }
+
+            for stamp in firstPage.stamps {
+                StampRenderer.draw(stamp, in: stamp.frame, context: cg)
             }
 
             for stroke in firstPage.customStrokes {
