@@ -2512,7 +2512,7 @@ final class PageContainerView: UIView, PKCanvasViewDelegate, UIGestureRecognizer
             let snappedDrawing = PKDrawing(strokes: strokes)
             isApplyingAutoShape = true
             canvasView.drawing = snappedDrawing
-            canvasView.clearUndoHistory()
+            (canvasView as? IsolatedPKCanvasView)?.clearUndoHistory()
             isApplyingAutoShape = false
 
             lastDrawingSnapshot = canvasView.drawing
