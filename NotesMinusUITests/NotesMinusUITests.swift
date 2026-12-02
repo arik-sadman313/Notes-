@@ -173,23 +173,39 @@ final class NotesMinusUITests: XCTestCase {
         }
     }
 
+    private func tapElement(_ element: XCUIElement) {
+        if element.isHittable {
+            element.tap()
+        } else {
+            element.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+        }
+    }
+
     func testStudyToolsAndMindMapAndFlashcards() {
         openNewNotebook()
+        XCTAssertFalse(app.buttons["Rectangle"].exists, "Cold launch must reset transient Lasso tool to active Pen")
 
-        let moreMenu = app.buttons["editor.moreMenu"]
-        XCTAssertTrue(moreMenu.waitForExistence(timeout: 4))
-        moreMenu.tap()
-        app.buttons["Calculator"].tap()
+        let moreMenu = app.buttons["editor.moreMenu"].firstMatch
+        XCTAssertTrue(moreMenu.waitForExistence(timeout: 5))
+        moreMenu.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
 
-        let display = app.descendants(matching: .any)["calc.display"]
+        let calcMenuItem = app.buttons["Calculator"].firstMatch
+        XCTAssertTrue(calcMenuItem.waitForExistence(timeout: 4), "Calculator menu item must appear")
+        tapElement(calcMenuItem)
+
+        let display = app.staticTexts["calc.display"].firstMatch
         XCTAssertTrue(display.waitForExistence(timeout: 4))
         for key in ["5", "+", "3", "+", "2", "="] {
-            app.buttons["calc.key.\(key)"].tap()
+            let keyBtn = app.buttons["calc.key.\(key)"].firstMatch
+            XCTAssertTrue(keyBtn.waitForExistence(timeout: 2), "Calculator key \(key) missing")
+            tapElement(keyBtn)
         }
         XCTAssertEqual(display.label, "10", "Chained calculation 5 + 3 + 2 must equal 10")
 
-        moreMenu.tap()
-        app.buttons["Floating Scratchpad"].tap()
+        moreMenu.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+        let scratchMenuItem = app.buttons["Floating Scratchpad"].firstMatch
+        XCTAssertTrue(scratchMenuItem.waitForExistence(timeout: 4), "Floating Scratchpad menu item must appear")
+        tapElement(scratchMenuItem)
         XCTAssertTrue(app.buttons["scratchpad.undo"].waitForExistence(timeout: 4))
         XCTAssertTrue(app.buttons["scratchpad.eraser"].exists)
         XCTAssertTrue(app.buttons["scratchpad.clear"].exists)
@@ -208,23 +224,22 @@ final class NotesMinusUITests: XCTestCase {
         // Back to Library -> Mind Map & Flashcards
         navigateBackToLibrary()
         let mindMapTile = app.buttons["library.quick.Mind Map"]
-        if mindMapTile.waitForExistence(timeout: 5) {
-            mindMapTile.tap()
-            let createAlertBtn = app.alerts.buttons["Create"]
-            if createAlertBtn.waitForExistence(timeout: 3) {
-                createAlertBtn.tap()
-            }
-            let addBranch = app.buttons["Add Branch"]
-            XCTAssertTrue(addBranch.waitForExistence(timeout: 5))
-            addBranch.tap()
-            captureScreenshot(named: "06_mindmap")
-            navigateBackToLibrary()
+        XCTAssertTrue(mindMapTile.waitForExistence(timeout: 5), "Mind Map tile must exist in Library")
+        tapElement(mindMapTile)
+        let createAlertBtn = app.alerts.buttons["Create"]
+        if createAlertBtn.waitForExistence(timeout: 3) {
+            createAlertBtn.tap()
         }
+        let addBranch = app.buttons["Add Branch"]
+        XCTAssertTrue(addBranch.waitForExistence(timeout: 5))
+        addBranch.tap()
+        captureScreenshot(named: "06_mindmap")
+        navigateBackToLibrary()
 
         let flashTile = app.buttons["library.quick.Flashcards"]
-        if flashTile.waitForExistence(timeout: 5) {
-            flashTile.tap()
-            captureScreenshot(named: "07_flashcards")
-        }
+        XCTAssertTrue(flashTile.waitForExistence(timeout: 5), "Flashcards tile must exist in Library")
+        tapElement(flashTile)
+        RunLoop.current.run(until: Date().addingTimeInterval(0.35))
+        captureScreenshot(named: "07_flashcards")
     }
 }

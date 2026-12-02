@@ -215,30 +215,41 @@ struct FloatingToolDock: View {
 
     private var mainHorizontalBar: some View {
         HStack(spacing: 8) {
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 6) {
-                    ForEach(visibleSlots) { slot in
-                        ToolSlotButton(
-                            slot: slot,
-                            isSelected: slot.id == dockState.selectedSlotID,
-                            iconColor: slot.kind.supportsColorAndWidth
-                                ? visibleIconColor(for: slot.colorHex)
-                                : (slot.id == dockState.selectedSlotID ? Color.accentColor : Color.primary),
-                            compact: false
-                        ) {
-                            if dockState.selectedSlotID == slot.id, slot.kind.supportsWidth {
-                                showingStylePopover.toggle()
-                            } else {
-                                dockState.selectedSlotID = slot.id
+            ScrollViewReader { scrollProxy in
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 6) {
+                        ForEach(visibleSlots) { slot in
+                            ToolSlotButton(
+                                slot: slot,
+                                isSelected: slot.id == dockState.selectedSlotID,
+                                iconColor: slot.kind.supportsColorAndWidth
+                                    ? visibleIconColor(for: slot.colorHex)
+                                    : (slot.id == dockState.selectedSlotID ? Color.accentColor : Color.primary),
+                                compact: false
+                            ) {
+                                if dockState.selectedSlotID == slot.id, slot.kind.supportsWidth {
+                                    showingStylePopover.toggle()
+                                } else {
+                                    dockState.selectedSlotID = slot.id
+                                }
+                                onToolActivated?()
                             }
-                            onToolActivated?()
+                            .id(slot.id)
                         }
                     }
+                    .padding(.horizontal, 6)
                 }
-                .padding(.horizontal, 6)
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityIdentifier("dock.toolsScroll")
+                .onAppear {
+                    scrollProxy.scrollTo(dockState.selectedSlotID, anchor: .center)
+                }
+                .onChange(of: dockState.selectedSlotID) { _, newID in
+                    withAnimation(.easeInOut(duration: 0.2)) {
+                        scrollProxy.scrollTo(newID, anchor: .center)
+                    }
+                }
             }
-            .fixedSize(horizontal: false, vertical: true)
-            .accessibilityIdentifier("dock.toolsScroll")
 
             Divider()
                 .frame(height: 28)

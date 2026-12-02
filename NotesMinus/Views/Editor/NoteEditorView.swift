@@ -204,7 +204,9 @@ struct NoteEditorView: View {
                         .foregroundStyle(.primary)
                 }
                 .help("Focus Full-Screen Mode")
+            }
 
+            ToolbarItem(placement: .topBarTrailing) {
                 Menu {
                     Section("Insert") {
                         Button {
@@ -408,6 +410,8 @@ struct NoteEditorView: View {
                 } label: {
                     Image(systemName: "ellipsis.circle")
                         .foregroundStyle(.primary)
+                        .frame(width: 34, height: 34)
+                        .contentShape(Rectangle())
                 }
                 .accessibilityIdentifier("editor.moreMenu")
             }
@@ -658,6 +662,10 @@ struct NoteEditorView: View {
             UserDefaults.standard.set(true, forKey: eraserMigrationKey)
             state.returnToPenAfterEraser = false
             saveDockState(state)
+        }
+        if !state.selectedSlot.kind.isInkingPen,
+           let defaultPen = state.slots.first(where: { $0.kind.isInkingPen }) {
+            state.selectedSlotID = defaultPen.id
         }
         return state
     }
