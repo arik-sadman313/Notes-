@@ -176,11 +176,16 @@ final class LassoOverlayView: UIView {
 
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
         guard isActive else { return }
-        if let existing = activeTouch, existing.phase != .ended, existing.phase != .cancelled {
-            if existing.type != .pencil, let pencil = (event?.allTouches ?? touches).first(where: { $0.type == .pencil }) {
-                activeTouch = pencil
+        if let existing = activeTouch {
+            let inEvent = event?.allTouches?.contains(existing) ?? false
+            if existing.phase == .ended || existing.phase == .cancelled || existing.window == nil || !inEvent {
+                activeTouch = nil
+            } else {
+                if existing.type != .pencil, let pencil = (event?.allTouches ?? touches).first(where: { $0.type == .pencil }) {
+                    activeTouch = pencil
+                }
+                return
             }
-            return
         }
         let all = event?.allTouches ?? touches
         guard let touch = all.first(where: { $0.type == .pencil }) ?? touches.first else { return }

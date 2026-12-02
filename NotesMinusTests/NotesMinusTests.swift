@@ -184,4 +184,98 @@ final class NotesMinusTests: XCTestCase {
             XCTFail("Expected oval/circle recognition")
         }
     }
+
+    func testZoomedLayoutAndToolSwitchesPreserveRightEdgeAndBottomInkHitTesting() {
+        let store = LibraryStore()
+        let note = store.createNote(title: "UnitTest_ZoomedRightEdge", template: .lined, theme: .white)
+        defer { store.permanentlyDeleteNote(id: note.id) }
+
+        var pages = store.loadPages(for: note.id)
+        XCTAssertEqual(pages.count, 1)
+
+        var dock = ToolDockState()
+        let vc = NotebookCanvasViewController(
+            noteID: note.id,
+            pages: pages,
+            store: store,
+            dockState: dock,
+            scrollDirection: .vertical,
+            dockPosition: .bottom,
+            isZoomLocked: false,
+            isBottomDockVisible: true
+        )
+        vc.loadViewIfNeeded()
+        vc.view.frame = CGRect(x: 0, y: 0, width: 1080, height: 810)
+        vc.view.layoutIfNeeded()
+        vc.zoomToFitWidth(animated: false)
+
+        let zoom = vc.scrollView.zoomScale
+        XCTAssertGreaterThan(zoom, 1.30, "Landscape 1080pt fit-to-width on 768pt page must zoom > 1.30x")
+
+        // Simulate using another tool that mutates pages while zoomed (e.g. Custom Pen / Lasso / Stamp)
+        pages[0].customStrokes.append(
+            CustomStrokeAnnotation(
+                style: .wavyLine,
+                shapeKind: .polyline,
+                points: [CodablePoint(x: 80, y: 120), CodablePoint(x: 240, y: 120)],
+                colorHex: "#FF9500",
+                lineWidth: 3
+            )
+        )
+        vc.update(
+            pages: pages,
+            toolMode: .draw,
+            allowsFingerDrawing: true,
+            dockState: dock,
+            isToolPickerVisible: true,
+            isRulerActive: false,
+            scrollDirection: .vertical,
+            dockPosition: .bottom,
+            isZoomLocked: false,
+            isBottomDockVisible: true
+        )
+
+        // Core regression assertion: contentView.bounds must remain full unscaled (808 x 1042), NOT shrunk by 1 / zoomScale
+        XCTAssertEqual(vc.contentView.bounds.width, 808, accuracy: 0.5)
+        XCTAssertEqual(vc.contentView.bounds.height, 1042, accuracy: 0.5)
+
+        guard let container = vc.contentView.subviews.first(where: { $0 is PageContainerView }) as? PageContainerView else {
+            XCTFail("Expected mounted PageContainerView")
+            return
+        }
+
+        // Far-right edge (previously clipped when contentView.bounds shrank) & bottom-right edge must hit canvasView in Pen mode
+        let probes: [CGPoint] = [
+            CGPoint(x: pages[0].width - 14, y: 120),
+            CGPoint(x: pages[0].width - 14, y: 420),
+            CGPoint(x: pages[0].width - 14, y: pages[0].height - 14)
+        ]
+        for pt in probes {
+            let ptInContent = container.convert(pt, to: vc.contentView)
+            let hit = vc.contentView.hitTest(ptInContent, with: nil)
+            XCTAssertTrue(hit === container.canvasView || hit?.isDescendant(of: container.canvasView) == true,
+                          "Zoomed Pen hitTest at \(pt) failed (returned \(String(describing: hit)))")
+        }
+
+        // Switching to Laser / Wavy Line must also accept touches across the far-right strip
+        dock.selectedSlotID = dock.slots.first(where: { $0.kind == .vanishLaser })!.id
+        vc.update(
+            pages: pages,
+            toolMode: .draw,
+            allowsFingerDrawing: true,
+            dockState: dock,
+            isToolPickerVisible: true,
+            isRulerActive: false,
+            scrollDirection: .vertical,
+            dockPosition: .bottom,
+            isZoomLocked: false,
+            isBottomDockVisible: true
+        )
+        for pt in probes {
+            let ptInContent = container.convert(pt, to: vc.contentView)
+            let hit = vc.contentView.hitTest(ptInContent, with: nil)
+            XCTAssertTrue(hit === container.customInkOverlay,
+                          "Zoomed Laser hitTest at \(pt) failed (returned \(String(describing: hit)))")
+        }
+    }
 }

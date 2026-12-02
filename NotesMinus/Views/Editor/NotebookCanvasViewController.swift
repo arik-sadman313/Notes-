@@ -311,8 +311,8 @@ final class NotebookCanvasViewController: UIViewController, UIScrollViewDelegate
     private let noteID: UUID
     private let store: LibraryStore
 
-    private let scrollView = CanvasScrollView()
-    private let contentView = UIView()
+    let scrollView = CanvasScrollView()
+    let contentView = UIView()
     private let activeMetricsProxy = UIView(frame: CGRect(x: 0, y: 0, width: 2, height: 2))
     private var toolPicker: PKToolPicker?
 
@@ -612,10 +612,12 @@ final class NotebookCanvasViewController: UIViewController, UIScrollViewDelegate
 
         var frames: [CGRect] = []
         frames.reserveCapacity(pages.count)
+        let totalWidth: CGFloat
+        let totalHeight: CGFloat
 
         if scrollDirection == .vertical {
             let maxWidth = max(pages.map(\.size.width).max() ?? 768, 320)
-            let totalWidth = maxWidth + horizontalPadding * 2
+            totalWidth = maxWidth + horizontalPadding * 2
             var currentY = verticalPadding
 
             for page in pages {
@@ -625,11 +627,10 @@ final class NotebookCanvasViewController: UIViewController, UIScrollViewDelegate
                 currentY += sz.height + pageSpacing
             }
 
-            let totalHeight = max(200, currentY - pageSpacing + verticalPadding)
-            contentView.frame = CGRect(x: 0, y: 0, width: totalWidth, height: totalHeight)
+            totalHeight = max(200, currentY - pageSpacing + verticalPadding)
         } else {
             let maxHeight = max(pages.map(\.size.height).max() ?? 994, 320)
-            let totalHeight = maxHeight + verticalPadding * 2
+            totalHeight = maxHeight + verticalPadding * 2
             var currentX = horizontalPadding
 
             for page in pages {
@@ -639,14 +640,22 @@ final class NotebookCanvasViewController: UIViewController, UIScrollViewDelegate
                 currentX += sz.width + pageSpacing
             }
 
-            let totalWidth = max(200, currentX - pageSpacing + horizontalPadding)
-            contentView.frame = CGRect(x: 0, y: 0, width: totalWidth, height: totalHeight)
+            totalWidth = max(200, currentX - pageSpacing + horizontalPadding)
         }
+
+        // Preserve unscaled logical bounds when UIScrollView has a non-identity zoom transform;
+        // assigning contentView.frame while zoomed shrinks contentView.bounds by 1 / zoomScale and clips hit-testing.
+        let currentScale = max(0.1, scrollView.zoomScale)
+        contentView.bounds = CGRect(x: 0, y: 0, width: totalWidth, height: totalHeight)
+        contentView.center = CGPoint(
+            x: totalWidth * currentScale * 0.5,
+            y: totalHeight * currentScale * 0.5
+        )
 
         pageFrames = frames
         scrollView.contentSize = CGSize(
-            width: contentView.frame.width * scrollView.zoomScale,
-            height: contentView.frame.height * scrollView.zoomScale
+            width: totalWidth * currentScale,
+            height: totalHeight * currentScale
         )
 
         for (idx, page) in pages.enumerated() {
@@ -1095,8 +1104,8 @@ final class NotebookCanvasViewController: UIViewController, UIScrollViewDelegate
     }
 
     private func centerContentIfNeeded() {
-        let scaledW = contentView.frame.width * scrollView.zoomScale
-        let scaledH = contentView.frame.height * scrollView.zoomScale
+        let scaledW = contentView.bounds.width * scrollView.zoomScale
+        let scaledH = contentView.bounds.height * scrollView.zoomScale
         let offsetX = max((scrollView.bounds.width - scaledW) * 0.5, 0)
         let offsetY = max((scrollView.bounds.height - scaledH) * 0.5, 16)
 

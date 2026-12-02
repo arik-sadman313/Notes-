@@ -219,8 +219,13 @@ final class PassiveStrokeTrackerRecognizer: UIGestureRecognizer {
     }
 
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
-        if let existing = trackedTouch, existing.phase != .ended, existing.phase != .cancelled {
-            return
+        if let existing = trackedTouch {
+            let inEvent = event.allTouches?.contains(existing) ?? false
+            if existing.phase == .ended || existing.phase == .cancelled || existing.window == nil || !inEvent {
+                resetTracking()
+            } else {
+                return
+            }
         }
 
         let all = event.allTouches ?? touches
@@ -462,17 +467,19 @@ final class CustomInkOverlayView: UIView, UIGestureRecognizerDelegate {
         }
 
         // If a stroke is already in progress, never let a palm or secondary finger wipe activePoints!
-        if let existing = activeTouch,
-           existing.phase != .ended,
-           existing.phase != .cancelled,
-           existing.window != nil {
-            if existing.type != .pencil, let pencil = touches.first(where: { $0.type == .pencil }) {
-                // Upgrade from accidental finger touch to Apple Pencil cleanly
+        if let existing = activeTouch {
+            let inEvent = event?.allTouches?.contains(existing) ?? false
+            if existing.phase == .ended || existing.phase == .cancelled || existing.window == nil || !inEvent {
                 cancelActiveGesture()
-                activeTouch = pencil
-                beginToolGesture(at: pencil.location(in: self))
+            } else {
+                if existing.type != .pencil, let pencil = touches.first(where: { $0.type == .pencil }) {
+                    // Upgrade from accidental finger touch to Apple Pencil cleanly
+                    cancelActiveGesture()
+                    activeTouch = pencil
+                    beginToolGesture(at: pencil.location(in: self))
+                }
+                return
             }
-            return
         }
 
         guard let touch = preferredDrawingTouch(from: touches, event: event) else {
@@ -2122,7 +2129,8 @@ final class PageContainerView: UIView, PKCanvasViewDelegate, UIGestureRecognizer
     }
 
     func applyToolDockState(_ state: ToolDockState) {
-        let slotChanged = (lastAppliedPKSlot != state.selectedSlot)
+        let exitedSystemPicker = self.dockState.useSystemToolPicker && !state.useSystemToolPicker
+        let slotChanged = exitedSystemPicker || (lastAppliedPKSlot != state.selectedSlot)
         self.dockState = state
         customInkOverlay.activeSlot = state.selectedSlot
         customInkOverlay.autoShapeEnabled = state.autoShapeEnabled

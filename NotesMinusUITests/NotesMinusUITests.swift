@@ -6,12 +6,14 @@ final class NotesMinusUITests: XCTestCase {
 
     override func setUpWithError() throws {
         continueAfterFailure = false
+        XCUIDevice.shared.orientation = .portrait
         app = XCUIApplication()
         app.launch()
     }
 
     override func tearDownWithError() throws {
         captureScreenshot(named: "99_teardown_\(name)")
+        XCUIDevice.shared.orientation = .portrait
     }
 
     private func captureScreenshot(named name: String) {
@@ -241,5 +243,44 @@ final class NotesMinusUITests: XCTestCase {
         tapElement(flashTile)
         RunLoop.current.run(until: Date().addingTimeInterval(0.35))
         captureScreenshot(named: "07_flashcards")
+    }
+
+    func testLandscapeZoomedRightEdgeWritingAfterCustomToolsAndLasso() {
+        XCUIDevice.shared.orientation = .landscapeLeft
+        RunLoop.current.run(until: Date().addingTimeInterval(0.5))
+
+        openNewNotebook()
+        let canvas = app.scrollViews["canvas.scrollView"]
+        XCTAssertEqual(canvasMetrics()["pk"], 0)
+
+        // Draw an initial Pen stroke on the left side
+        dragStroke(in: canvas, from: CGVector(dx: 0.16, dy: 0.25), to: CGVector(dx: 0.42, dy: 0.26))
+        XCTAssertEqual(canvasMetrics()["pk"], 1)
+
+        // Use other tools (Wavy Line custom stroke -> updates `pages` while zoomed > 1.0x in Landscape, then Laser & Lasso)
+        tapDockTool("wavyLine")
+        dragStroke(in: canvas, from: CGVector(dx: 0.20, dy: 0.36), to: CGVector(dx: 0.50, dy: 0.36))
+        XCTAssertEqual(canvasMetrics()["custom"], 1)
+
+        tapDockTool("vanishLaser")
+        dragStroke(in: canvas, from: CGVector(dx: 0.74, dy: 0.36), to: CGVector(dx: 0.90, dy: 0.36))
+
+        // Switch back to Pen and draw across the far-right region (dx 0.78 -> 0.92) at top, middle, and lower zones
+        tapDockTool("pen")
+        dragStroke(in: canvas, from: CGVector(dx: 0.74, dy: 0.24), to: CGVector(dx: 0.90, dy: 0.26))
+        XCTAssertEqual(canvasMetrics()["pk"], 2, "Top-right strip in Landscape after custom tools must accept Pen ink")
+
+        dragStroke(in: canvas, from: CGVector(dx: 0.74, dy: 0.46), to: CGVector(dx: 0.90, dy: 0.48))
+        XCTAssertEqual(canvasMetrics()["pk"], 3, "Mid-right strip in Landscape after custom tools must accept Pen ink")
+
+        dragStroke(in: canvas, from: CGVector(dx: 0.74, dy: 0.64), to: CGVector(dx: 0.90, dy: 0.66))
+        XCTAssertEqual(canvasMetrics()["pk"], 4, "Lower-right strip in Landscape after custom tools must accept Pen ink")
+
+        // Also draw a Wavy Line in the far-right strip
+        tapDockTool("wavyLine")
+        dragStroke(in: canvas, from: CGVector(dx: 0.74, dy: 0.55), to: CGVector(dx: 0.90, dy: 0.55))
+        XCTAssertEqual(canvasMetrics()["custom"], 2, "Far-right strip in Landscape must accept Custom Pens too")
+
+        captureScreenshot(named: "08_landscape_right_edge_after_tools")
     }
 }
