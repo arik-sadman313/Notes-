@@ -196,13 +196,13 @@ enum AppAccentTheme: String, Codable, CaseIterable, Identifiable {
 
     var colorHex: String {
         switch self {
-        case .blue: return "#007AFF"
-        case .indigo: return "#5856D6"
-        case .purple: return "#AF52DE"
-        case .teal: return "#30B0C7"
-        case .green: return "#34C759"
-        case .orange: return "#FF9500"
-        case .pink: return "#FF2D55"
+        case .blue: return "#0A84FF"
+        case .indigo: return "#5E5CE6"
+        case .purple: return "#BF5AF2"
+        case .teal: return "#40C8E0"
+        case .green: return "#30D158"
+        case .orange: return "#FF9F0A"
+        case .pink: return "#FF375F"
         }
     }
 }

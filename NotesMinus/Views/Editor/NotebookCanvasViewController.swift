@@ -1046,9 +1046,9 @@ final class NotebookCanvasViewController: UIViewController, UIScrollViewDelegate
             case .top:
                 topInset = max(offsetY, 128)
             case .left:
-                leftInset = max(offsetX, 92)
+                leftInset = max(offsetX, 124)
             case .right:
-                rightInset = max(offsetX, 92)
+                rightInset = max(offsetX, 124)
             }
         }
 

@@ -9,12 +9,13 @@ struct ScratchpadOverlayView: View {
 
     @State private var canvasView = PKCanvasView()
     @State private var selectedHex: String = "#1C1C1E"
+    @State private var isDarkPaper: Bool = false
 
     private let colors = ["#1C1C1E", "#007AFF", "#FF3B30", "#34C759"]
 
     var body: some View {
         VStack(spacing: 8) {
-            HStack {
+            HStack(spacing: 8) {
                 Label("Scratchpad", systemImage: "scribble.variable")
                     .font(.caption.weight(.semibold))
 
@@ -27,14 +28,31 @@ struct ScratchpadOverlayView: View {
                         } label: {
                             Circle()
                                 .fill(Color(UIColor(hex: hex)))
-                                .frame(width: 14, height: 14)
+                                .frame(width: 15, height: 15)
                                 .overlay(
-                                    Circle().stroke(selectedHex == hex ? Color.accentColor : Color.clear, lineWidth: 2)
+                                    Circle().stroke(
+                                        selectedHex == hex ? Color.accentColor : Color.primary.opacity(0.35),
+                                        lineWidth: selectedHex == hex ? 2.2 : 1
+                                    )
                                 )
                         }
                         .buttonStyle(.plain)
                     }
                 }
+
+                Button {
+                    isDarkPaper.toggle()
+                    if isDarkPaper && selectedHex == "#1C1C1E" {
+                        selectedHex = "#FFFFFF"
+                    } else if !isDarkPaper && selectedHex == "#FFFFFF" {
+                        selectedHex = "#1C1C1E"
+                    }
+                } label: {
+                    Image(systemName: isDarkPaper ? "sun.max.fill" : "moon.fill")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                .help("Toggle Paper Light / Dark")
 
                 if let onInsertToPage {
                     Button {
@@ -46,6 +64,7 @@ struct ScratchpadOverlayView: View {
                     } label: {
                         Image(systemName: "arrow.down.doc")
                             .font(.caption)
+                            .foregroundStyle(.primary)
                     }
                     .help("Insert Sketch onto Page")
                 }
@@ -66,36 +85,55 @@ struct ScratchpadOverlayView: View {
                 }
             }
 
-            ScratchpadCanvasRepresentable(
-                canvasView: $canvasView,
-                inkColor: UIColor(hex: selectedHex)
-            )
+            ZStack {
+                RoundedRectangle(cornerRadius: 10)
+                    .fill(isDarkPaper ? Color(white: 0.14) : Color(red: 0.99, green: 0.985, blue: 0.96))
+
+                VStack(spacing: 22) {
+                    ForEach(0..<7, id: \.self) { _ in
+                        Rectangle()
+                            .fill((isDarkPaper ? Color.white : Color.blue).opacity(0.12))
+                            .frame(height: 1)
+                    }
+                }
+                .padding(.horizontal, 8)
+                .allowsHitTesting(false)
+
+                ScratchpadCanvasRepresentable(
+                    canvasView: $canvasView,
+                    inkColor: UIColor(hex: selectedHex),
+                    isDarkPaper: isDarkPaper
+                )
+            }
             .frame(height: 190)
-            .background(Color(.systemBackground), in: RoundedRectangle(cornerRadius: 10))
-            .overlay(RoundedRectangle(cornerRadius: 10).stroke(Color.primary.opacity(0.1)))
+            .clipShape(RoundedRectangle(cornerRadius: 10))
+            .overlay(RoundedRectangle(cornerRadius: 10).stroke(Color.primary.opacity(0.15)))
         }
         .padding(12)
-        .frame(width: 280)
+        .frame(width: 290)
         .background(.ultraThickMaterial, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(Color.primary.opacity(0.1), lineWidth: 1))
-        .shadow(color: .black.opacity(0.2), radius: 14, y: 6)
+        .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(Color.primary.opacity(0.14), lineWidth: 1))
+        .shadow(color: .black.opacity(0.22), radius: 14, y: 6)
     }
 }
 
 private struct ScratchpadCanvasRepresentable: UIViewRepresentable {
     @Binding var canvasView: PKCanvasView
     let inkColor: UIColor
+    let isDarkPaper: Bool
 
     func makeUIView(context: Context) -> PKCanvasView {
         canvasView.backgroundColor = .clear
         canvasView.isOpaque = false
         canvasView.drawingPolicy = .anyInput
+        canvasView.overrideUserInterfaceStyle = isDarkPaper ? .dark : .light
         canvasView.tool = PKInkingTool(.pen, color: inkColor, width: 3.0)
         return canvasView
     }
 
     func updateUIView(_ uiView: PKCanvasView, context: Context) {
         uiView.drawingPolicy = .anyInput
+        uiView.overrideUserInterfaceStyle = isDarkPaper ? .dark : .light
         uiView.tool = PKInkingTool(.pen, color: inkColor, width: 3.0)
     }
 }

@@ -131,14 +131,16 @@ struct NoteEditorView: View {
         }
         .navigationTitle(note?.title ?? "Notebook")
         .navigationBarTitleDisplayMode(.inline)
+        .toolbarBackground(.visible, for: .navigationBar)
         .toolbar(isFullScreenMode ? .hidden : .visible, for: .navigationBar)
         .toolbar {
             ToolbarItem(placement: .topBarLeading) {
-                HStack(spacing: 8) {
+                HStack(spacing: 10) {
                     Button {
                         activeSheet = .pages
                     } label: {
                         Image(systemName: "doc.on.doc")
+                            .foregroundStyle(.primary)
                     }
                     .help("Pages")
 
@@ -146,6 +148,7 @@ struct NoteEditorView: View {
                         activeSheet = .outlineSearch
                     } label: {
                         Image(systemName: "magnifyingglass")
+                            .foregroundStyle(.primary)
                     }
                     .help("Outline, Bookmarks & Search")
                 }
@@ -166,6 +169,7 @@ struct NoteEditorView: View {
                     commandProxy.undo()
                 } label: {
                     Image(systemName: "arrow.uturn.backward")
+                        .foregroundStyle(canUndo ? Color.primary : Color.secondary.opacity(0.45))
                 }
                 .disabled(!canUndo)
                 .help("Undo")
@@ -174,6 +178,7 @@ struct NoteEditorView: View {
                     commandProxy.redo()
                 } label: {
                     Image(systemName: "arrow.uturn.forward")
+                        .foregroundStyle(canRedo ? Color.primary : Color.secondary.opacity(0.45))
                 }
                 .disabled(!canRedo)
                 .help("Redo")
@@ -192,6 +197,7 @@ struct NoteEditorView: View {
                     }
                 } label: {
                     Image(systemName: "arrow.up.left.and.arrow.down.right")
+                        .foregroundStyle(.primary)
                 }
                 .help("Focus Full-Screen Mode")
 
@@ -397,6 +403,7 @@ struct NoteEditorView: View {
                     }
                 } label: {
                     Image(systemName: "ellipsis.circle")
+                        .foregroundStyle(.primary)
                 }
             }
         }
@@ -723,8 +730,9 @@ struct NoteEditorView: View {
                     }
                     .padding(.horizontal, 12)
                     .padding(.vertical, 7)
-                    .background(.ultraThinMaterial, in: Capsule())
-                    .shadow(color: .black.opacity(0.14), radius: 6, y: 2)
+                    .background(.ultraThickMaterial, in: Capsule())
+                    .overlay(Capsule().stroke(Color.primary.opacity(0.18), lineWidth: 1))
+                    .shadow(color: .black.opacity(0.16), radius: 6, y: 2)
                 }
                 .padding(.horizontal, 12)
                 .padding(.top, 10)
@@ -755,7 +763,7 @@ struct NoteEditorView: View {
             } label: {
                 Image(systemName: "chevron.left")
                     .font(.caption2.weight(.bold))
-                    .foregroundStyle(activePageIndex > 0 ? Color.primary : Color.secondary.opacity(0.4))
+                    .foregroundStyle(activePageIndex > 0 ? Color.primary : Color.secondary.opacity(0.45))
             }
             .buttonStyle(.plain)
             .disabled(activePageIndex <= 0)
@@ -765,6 +773,7 @@ struct NoteEditorView: View {
             } label: {
                 Text("p.\(min(pages.count, activePageIndex + 1))/\(max(1, pages.count))")
                     .font(.caption.monospacedDigit().weight(.semibold))
+                    .foregroundStyle(.primary)
             }
             .buttonStyle(.plain)
 
@@ -775,7 +784,7 @@ struct NoteEditorView: View {
             } label: {
                 Image(systemName: "chevron.right")
                     .font(.caption2.weight(.bold))
-                    .foregroundStyle(activePageIndex + 1 < pages.count ? Color.primary : Color.secondary.opacity(0.4))
+                    .foregroundStyle(activePageIndex + 1 < pages.count ? Color.primary : Color.secondary.opacity(0.45))
             }
             .buttonStyle(.plain)
             .disabled(activePageIndex + 1 >= pages.count)
@@ -797,7 +806,7 @@ struct NoteEditorView: View {
             } label: {
                 Image(systemName: isActivePageBookmarked ? "bookmark.fill" : "bookmark")
                     .font(.caption)
-                    .foregroundStyle(isActivePageBookmarked ? Color.orange : Color.secondary)
+                    .foregroundStyle(isActivePageBookmarked ? Color.orange : Color.primary.opacity(0.75))
             }
             .buttonStyle(.plain)
 
@@ -831,15 +840,16 @@ struct NoteEditorView: View {
                             .foregroundStyle(Color.orange)
                     }
                     Text("\(zoomPercent)%")
-                        .font(.caption2.monospacedDigit().weight(.medium))
-                        .foregroundStyle(.secondary)
+                        .font(.caption2.monospacedDigit().weight(.semibold))
+                        .foregroundStyle(.primary.opacity(0.85))
                 }
             }
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 6)
-        .background(.ultraThinMaterial, in: Capsule())
-        .shadow(color: .black.opacity(0.08), radius: 4, y: 2)
+        .background(.ultraThickMaterial, in: Capsule())
+        .overlay(Capsule().stroke(Color.primary.opacity(0.18), lineWidth: 1))
+        .shadow(color: .black.opacity(0.14), radius: 6, y: 2)
     }
 
     @ViewBuilder
@@ -866,8 +876,9 @@ struct NoteEditorView: View {
             }
             .padding(.horizontal, 10)
             .padding(.vertical, 6)
-            .background(.ultraThinMaterial, in: Capsule())
-            .shadow(color: .black.opacity(0.08), radius: 4, y: 2)
+            .background(.ultraThickMaterial, in: Capsule())
+            .overlay(Capsule().stroke(Color.primary.opacity(0.18), lineWidth: 1))
+            .shadow(color: .black.opacity(0.14), radius: 6, y: 2)
         }
     }
 
@@ -899,9 +910,10 @@ struct NoteEditorView: View {
                 .font(.caption2.weight(.semibold))
                 .padding(.horizontal, 9)
                 .padding(.vertical, 6)
-                .background(.ultraThinMaterial, in: Capsule())
-                .foregroundStyle(Color.accentColor)
-                .shadow(color: .black.opacity(0.08), radius: 4, y: 2)
+                .background(.ultraThickMaterial, in: Capsule())
+                .overlay(Capsule().stroke(Color.primary.opacity(0.18), lineWidth: 1))
+                .foregroundStyle(.primary)
+                .shadow(color: .black.opacity(0.14), radius: 6, y: 2)
             }
         }
     }
@@ -916,9 +928,10 @@ struct NoteEditorView: View {
                     .font(.caption2.weight(.semibold))
                     .padding(.horizontal, 9)
                     .padding(.vertical, 6)
-                    .background(.ultraThinMaterial, in: Capsule())
-                    .foregroundStyle(Color.accentColor)
-                    .shadow(color: .black.opacity(0.08), radius: 4, y: 2)
+                    .background(.ultraThickMaterial, in: Capsule())
+                    .overlay(Capsule().stroke(Color.primary.opacity(0.18), lineWidth: 1))
+                    .foregroundStyle(.primary)
+                    .shadow(color: .black.opacity(0.14), radius: 6, y: 2)
             }
             .buttonStyle(.plain)
         }
@@ -996,44 +1009,75 @@ struct NoteEditorView: View {
 
     @ViewBuilder
     private var lassoSelectionOverlayView: some View {
-        if let lasso = selectedLasso {
-            VStack {
+        let showModeBar = isDockCurrentlyVisible && dockState.selectedSlot.kind == .lasso && !dockState.useSystemToolPicker
+        if selectedLasso != nil || showModeBar {
+            VStack(spacing: 8) {
                 Spacer()
-                LassoActionBar(
-                    info: lasso,
-                    colors: store.preferences.favoriteColorHexes.isEmpty ? AppPreferences.defaultFavoriteColors : store.preferences.favoriteColorHexes,
-                    onRecolor: { hex in commandProxy.recolorLasso(hex: hex) },
-                    onCopy: { commandProxy.copyLasso() },
-                    onCut: { commandProxy.cutLasso() },
-                    onDuplicate: { commandProxy.duplicateLasso() },
-                    onPaste: clipboard.hasContent ? { commandProxy.pasteClipboard() } : nil,
-                    onCopyScreenshot: {
-                        if let img = commandProxy.captureLassoImage() {
-                            UIPasteboard.general.image = img
+
+                if showModeBar {
+                    HStack(spacing: 10) {
+                        Picker("Mode", selection: $dockState.lassoRectMode) {
+                            Label("Freehand", systemImage: "lasso").tag(false)
+                            Label("Rectangle", systemImage: "rectangle.dashed").tag(true)
                         }
-                    },
-                    onShareScreenshot: {
-                        if let img = commandProxy.captureLassoImage(), let data = img.pngData() {
-                            let url = FileManager.default.temporaryDirectory
-                                .appendingPathComponent("NotesMinus-Lasso-\(Int(Date().timeIntervalSince1970)).png")
-                            try? data.write(to: url, options: .atomic)
-                            activeSheet = .share(url)
+                        .pickerStyle(.segmented)
+                        .frame(width: 196)
+
+                        Divider().frame(height: 18)
+
+                        Toggle(isOn: $dockState.lassoIncludesAnnotations) {
+                            Label("Text & Stamps", systemImage: "text.below.photo")
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(.primary)
                         }
-                    },
-                    onInsertCutout: {
-                        if let img = commandProxy.captureLassoImage(),
-                           let data = img.pngData(),
-                           let filename = store.saveImageAsset(data, for: noteID) {
-                            commandProxy.clearLasso()
-                            toolMode = .pan
-                            commandProxy.insertImage(filename: filename, imageSize: img.size)
-                        }
-                    },
-                    onDelete: { commandProxy.deleteLasso() },
-                    onDone: { commandProxy.clearLasso() }
-                )
-                .padding(.bottom, accessoryBottomPadding)
+                        .toggleStyle(.button)
+                        .tint(Color.accentColor)
+                        .controlSize(.small)
+                    }
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 6)
+                    .background(.ultraThickMaterial, in: Capsule())
+                    .overlay(Capsule().stroke(Color.primary.opacity(0.18), lineWidth: 1))
+                    .shadow(color: .black.opacity(0.16), radius: 8, y: 3)
+                }
+
+                if let lasso = selectedLasso {
+                    LassoActionBar(
+                        info: lasso,
+                        colors: store.preferences.favoriteColorHexes.isEmpty ? AppPreferences.defaultFavoriteColors : store.preferences.favoriteColorHexes,
+                        onRecolor: { hex in commandProxy.recolorLasso(hex: hex) },
+                        onCopy: { commandProxy.copyLasso() },
+                        onCut: { commandProxy.cutLasso() },
+                        onDuplicate: { commandProxy.duplicateLasso() },
+                        onPaste: clipboard.hasContent ? { commandProxy.pasteClipboard() } : nil,
+                        onCopyScreenshot: {
+                            if let img = commandProxy.captureLassoImage() {
+                                UIPasteboard.general.image = img
+                            }
+                        },
+                        onShareScreenshot: {
+                            if let img = commandProxy.captureLassoImage(), let data = img.pngData() {
+                                let url = FileManager.default.temporaryDirectory
+                                    .appendingPathComponent("NotesMinus-Lasso-\(Int(Date().timeIntervalSince1970)).png")
+                                try? data.write(to: url, options: .atomic)
+                                activeSheet = .share(url)
+                            }
+                        },
+                        onInsertCutout: {
+                            if let img = commandProxy.captureLassoImage(),
+                               let data = img.pngData(),
+                               let filename = store.saveImageAsset(data, for: noteID) {
+                                commandProxy.clearLasso()
+                                toolMode = .pan
+                                commandProxy.insertImage(filename: filename, imageSize: img.size)
+                            }
+                        },
+                        onDelete: { commandProxy.deleteLasso() },
+                        onDone: { commandProxy.clearLasso() }
+                    )
+                }
             }
+            .padding(.bottom, accessoryBottomPadding)
         }
     }
 
@@ -1504,21 +1548,21 @@ private struct LassoActionBar: View {
             HStack(spacing: 10) {
                 Label(info.summaryLabel, systemImage: info.isFreehandRegion ? "lasso" : "rectangle.dashed")
                     .font(.caption.weight(.semibold))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(.primary.opacity(0.88))
                     .lineLimit(1)
 
                 if info.totalItemCount > 0 {
                     Divider().frame(height: 18)
 
-                    HStack(spacing: 5) {
+                    HStack(spacing: 6) {
                         ForEach(colors.prefix(5), id: \.self) { hex in
                             Button {
                                 onRecolor(hex)
                             } label: {
                                 Circle()
                                     .fill(Color(UIColor(hex: hex)))
-                                    .frame(width: 18, height: 18)
-                                    .overlay(Circle().stroke(Color.primary.opacity(0.3), lineWidth: 1))
+                                    .frame(width: 19, height: 19)
+                                    .overlay(Circle().stroke(Color.primary.opacity(0.45), lineWidth: 1.2))
                             }
                             .buttonStyle(.plain)
                         }
@@ -1527,30 +1571,34 @@ private struct LassoActionBar: View {
                     Divider().frame(height: 18)
 
                     Button(action: onCopy) {
-                        Image(systemName: "doc.on.doc")
-                            .font(.subheadline)
+                        Label("Copy", systemImage: "doc.on.doc")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(.primary)
                     }
-                    .help("Copy Selection")
+                    .buttonStyle(.plain)
 
                     Button(action: onCut) {
-                        Image(systemName: "scissors")
-                            .font(.subheadline)
+                        Label("Cut", systemImage: "scissors")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(.primary)
                     }
-                    .help("Cut Selection")
+                    .buttonStyle(.plain)
 
                     Button(action: onDuplicate) {
-                        Image(systemName: "plus.square.on.square")
-                            .font(.subheadline)
+                        Label("Dup", systemImage: "plus.square.on.square")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(.primary)
                     }
-                    .help("Duplicate")
+                    .buttonStyle(.plain)
                 }
 
                 if let onPaste {
                     Button(action: onPaste) {
-                        Image(systemName: "doc.on.clipboard")
-                            .font(.subheadline)
+                        Label("Paste", systemImage: "doc.on.clipboard")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(.primary)
                     }
-                    .help("Paste Clipboard")
+                    .buttonStyle(.plain)
                 }
 
                 Menu {
@@ -1566,15 +1614,19 @@ private struct LassoActionBar: View {
                 } label: {
                     Label("Capture", systemImage: "camera.viewfinder")
                         .font(.caption.weight(.semibold))
+                        .foregroundStyle(.primary)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 4)
+                        .background(Color.primary.opacity(0.12), in: Capsule())
                 }
-                .buttonStyle(.bordered)
-                .controlSize(.mini)
 
                 if info.totalItemCount > 0 {
                     Button(role: .destructive, action: onDelete) {
                         Image(systemName: "trash")
-                            .font(.subheadline)
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(Color.red)
                     }
+                    .buttonStyle(.plain)
                     .help("Delete Selection")
                 }
 
@@ -1588,9 +1640,9 @@ private struct LassoActionBar: View {
             .padding(.horizontal, 14)
             .padding(.vertical, 8)
         }
-        .frame(maxWidth: 740)
+        .frame(maxWidth: 780)
         .background(.ultraThickMaterial, in: Capsule())
-        .overlay(Capsule().stroke(Color.primary.opacity(0.12), lineWidth: 1))
-        .shadow(color: .black.opacity(0.18), radius: 10, y: 4)
+        .overlay(Capsule().stroke(Color.primary.opacity(0.18), lineWidth: 1))
+        .shadow(color: .black.opacity(0.20), radius: 10, y: 4)
     }
 }

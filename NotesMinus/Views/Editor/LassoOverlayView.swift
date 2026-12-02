@@ -71,20 +71,38 @@ final class LassoOverlayView: UIView {
         case scalingSelection
     }
 
+    private enum ScaleCorner {
+        case topLeft, topRight, bottomLeft, bottomRight
+    }
+
     private var interactionMode: InteractionMode = .none
     private var activeTouch: UITouch?
+    private var activeScaleCorner: ScaleCorner = .bottomRight
     private var marqueePoints: [CGPoint] = []
     private var marqueeStart: CGPoint = .zero
     private var dragStartPoint: CGPoint = .zero
     private var initialBounds: CGRect = .zero
+    private var initialFreehandPath: UIBezierPath?
     private var initialSnapshot: PageSnapshot?
     private var initialDrawing: PKDrawing = PKDrawing()
     private var initialPage: NotePage?
     private var dashPhase: CGFloat = 0
     private var dashTimer: Timer?
 
-    private var scaleHandleRect: CGRect {
-        CGRect(x: selectionBounds.maxX - 14, y: selectionBounds.maxY - 14, width: 28, height: 28)
+    private func handleRect(for corner: ScaleCorner) -> CGRect {
+        let pt: CGPoint
+        switch corner {
+        case .topLeft: pt = CGPoint(x: selectionBounds.minX, y: selectionBounds.minY)
+        case .topRight: pt = CGPoint(x: selectionBounds.maxX, y: selectionBounds.minY)
+        case .bottomLeft: pt = CGPoint(x: selectionBounds.minX, y: selectionBounds.maxY)
+        case .bottomRight: pt = CGPoint(x: selectionBounds.maxX, y: selectionBounds.maxY)
+        }
+        return CGRect(x: pt.x - 16, y: pt.y - 16, width: 32, height: 32)
+    }
+
+    private func hitScaleCorner(at point: CGPoint) -> ScaleCorner? {
+        let corners: [ScaleCorner] = [.bottomRight, .topRight, .bottomLeft, .topLeft]
+        return corners.first { handleRect(for: $0).contains(point) }
     }
 
     override init(frame: CGRect) {
@@ -110,8 +128,8 @@ final class LassoOverlayView: UIView {
     func shouldYieldScrollPan(at pointInSelf: CGPoint) -> Bool {
         guard isActive else { return false }
         if !hasSelection { return true }
-        return selectionBounds.insetBy(dx: -20, dy: -20).contains(pointInSelf)
-            || scaleHandleRect.insetBy(dx: -12, dy: -12).contains(pointInSelf)
+        return selectionBounds.insetBy(dx: -24, dy: -24).contains(pointInSelf)
+            || hitScaleCorner(at: pointInSelf) != nil
     }
 
     func clearSelection() {
@@ -147,16 +165,21 @@ final class LassoOverlayView: UIView {
     // MARK: - Touch Handling
 
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
-        guard isActive, let touch = touches.first else { return }
+        guard isActive else { return }
+        if let existing = activeTouch, existing.phase != .ended, existing.phase != .cancelled {
+            return
+        }
+        guard let touch = touches.first else { return }
         activeTouch = touch
         let loc = touch.location(in: self)
 
         if hasSelection {
-            if scaleHandleRect.insetBy(dx: -14, dy: -14).contains(loc) && hasMovableItems {
+            if let corner = hitScaleCorner(at: loc), hasMovableItems {
+                activeScaleCorner = corner
                 beginTransformInteraction(mode: .scalingSelection, at: loc)
                 return
             }
-            if selectionBounds.insetBy(dx: -10, dy: -10).contains(loc) && hasMovableItems {
+            if selectionBounds.insetBy(dx: -12, dy: -12).contains(loc) && hasMovableItems {
                 beginTransformInteraction(mode: .movingSelection, at: loc)
                 return
             }
@@ -194,12 +217,33 @@ final class LassoOverlayView: UIView {
             applyLiveTranslation(dx: loc.x - dragStartPoint.x, dy: loc.y - dragStartPoint.y)
 
         case .scalingSelection:
-            let newW = max(24, loc.x - initialBounds.minX)
-            let newH = max(24, loc.y - initialBounds.minY)
+            let anchor: CGPoint
+            let rawW: CGFloat
+            let rawH: CGFloat
+            switch activeScaleCorner {
+            case .bottomRight:
+                anchor = CGPoint(x: initialBounds.minX, y: initialBounds.minY)
+                rawW = loc.x - anchor.x
+                rawH = loc.y - anchor.y
+            case .topRight:
+                anchor = CGPoint(x: initialBounds.minX, y: initialBounds.maxY)
+                rawW = loc.x - anchor.x
+                rawH = anchor.y - loc.y
+            case .bottomLeft:
+                anchor = CGPoint(x: initialBounds.maxX, y: initialBounds.minY)
+                rawW = anchor.x - loc.x
+                rawH = loc.y - anchor.y
+            case .topLeft:
+                anchor = CGPoint(x: initialBounds.maxX, y: initialBounds.maxY)
+                rawW = anchor.x - loc.x
+                rawH = anchor.y - loc.y
+            }
+            let newW = max(28, rawW)
+            let newH = max(28, rawH)
             let sx = newW / max(1, initialBounds.width)
             let sy = newH / max(1, initialBounds.height)
-            let uniformScale = max(0.25, min(4.0, max(sx, sy)))
-            applyLiveScale(uniformScale)
+            let uniformScale = max(0.35, min(3.5, max(sx, sy)))
+            applyLiveScale(uniformScale, anchor: anchor)
 
         case .none:
             break
@@ -220,6 +264,7 @@ final class LassoOverlayView: UIView {
             }
             initialSnapshot = nil
             initialPage = nil
+            initialFreehandPath = nil
             host?.lassoNotifySelectionChanged(currentSelectionInfo())
 
         case .none:
@@ -229,7 +274,8 @@ final class LassoOverlayView: UIView {
     }
 
     override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) {
-        activeTouch = nil
+        guard let activeTouch, touches.contains(activeTouch) else { return }
+        self.activeTouch = nil
         if interactionMode == .drawingMarquee {
             marqueePoints.removeAll()
             setNeedsDisplay()
@@ -239,6 +285,7 @@ final class LassoOverlayView: UIView {
         }
         initialSnapshot = nil
         initialPage = nil
+        initialFreehandPath = nil
         interactionMode = .none
     }
 
@@ -300,33 +347,29 @@ final class LassoOverlayView: UIView {
         let page = host.currentPageForLasso
         var unionBounds = CGRect.null
 
-        // 1. PencilKit strokes
+        // 1. PencilKit strokes (sample segments densely so diagonal/crossing strokes are never missed)
         for (idx, stroke) in drawing.strokes.enumerated() {
             let sBounds = stroke.renderBounds
             guard queryRect.intersects(sBounds) else { continue }
-            if rectSelectionMode || strokeIntersectsPath(stroke, path: closedPath) {
+            if strokeIntersects(stroke, queryRect: queryRect, path: closedPath, rectMode: rectSelectionMode) {
                 selectedPKIndices.insert(idx)
                 unionBounds = unionBounds.union(sBounds)
             }
         }
 
-        // 2. Custom vector strokes
+        // 2. Custom vector strokes (including 2-point straight lines & shapes crossing the marquee)
         for stroke in page.customStrokes {
             let pts = stroke.points.map(\.cgPoint)
             guard !pts.isEmpty else { continue }
-            let hit: Bool
-            if rectSelectionMode {
-                hit = pts.contains { queryRect.contains($0) }
-            } else {
-                hit = pts.contains { closedPath.contains($0) }
-            }
-            if hit {
+            let xs = pts.map(\.x), ys = pts.map(\.y)
+            guard let minX = xs.min(), let maxX = xs.max(), let minY = ys.min(), let maxY = ys.max() else { continue }
+            let pad = max(4, stroke.lineWidth)
+            let sRect = CGRect(x: minX - pad, y: minY - pad, width: (maxX - minX) + pad * 2, height: (maxY - minY) + pad * 2)
+            guard queryRect.intersects(sRect) else { continue }
+
+            if customStrokeIntersects(stroke, points: pts, boundsRect: sRect, queryRect: queryRect, path: closedPath, rectMode: rectSelectionMode) {
                 selectedCustomIDs.insert(stroke.id)
-                let xs = pts.map(\.x), ys = pts.map(\.y)
-                if let minX = xs.min(), let maxX = xs.max(), let minY = ys.min(), let maxY = ys.max() {
-                    let sRect = CGRect(x: minX - stroke.lineWidth, y: minY - stroke.lineWidth, width: (maxX - minX) + stroke.lineWidth * 2, height: (maxY - minY) + stroke.lineWidth * 2)
-                    unionBounds = unionBounds.union(sRect)
-                }
+                unionBounds = unionBounds.union(sRect)
             }
         }
 
@@ -374,20 +417,69 @@ final class LassoOverlayView: UIView {
         return path.contains(CGPoint(x: frame.midX, y: frame.midY))
     }
 
-    private func strokeIntersectsPath(_ stroke: PKStroke, path: UIBezierPath) -> Bool {
+    private func strokeIntersects(_ stroke: PKStroke, queryRect: CGRect, path: UIBezierPath, rectMode: Bool) -> Bool {
         let count = stroke.path.count
         guard count > 0 else { return false }
-        let step = max(1, count / 16)
-        var i = 0
-        while i < count {
-            let pt = stroke.path[i].location.applying(stroke.transform)
-            if path.contains(pt) {
+        var prev = stroke.path[0].location.applying(stroke.transform)
+        if rectMode ? queryRect.contains(prev) : path.contains(prev) { return true }
+        for i in 1..<count {
+            let cur = stroke.path[i].location.applying(stroke.transform)
+            if segmentIntersects(a: prev, b: cur, queryRect: queryRect, path: path, rectMode: rectMode) {
                 return true
             }
-            i += step
+            prev = cur
         }
-        let endPt = stroke.path[count - 1].location.applying(stroke.transform)
-        return path.contains(endPt)
+        return false
+    }
+
+    private func customStrokeIntersects(
+        _ stroke: CustomStrokeAnnotation,
+        points: [CGPoint],
+        boundsRect: CGRect,
+        queryRect: CGRect,
+        path: UIBezierPath,
+        rectMode: Bool
+    ) -> Bool {
+        if (stroke.shapeKind == .rectangle || stroke.shapeKind == .oval), points.count >= 2 {
+            let edges = [
+                CGPoint(x: boundsRect.minX, y: boundsRect.minY),
+                CGPoint(x: boundsRect.maxX, y: boundsRect.minY),
+                CGPoint(x: boundsRect.maxX, y: boundsRect.maxY),
+                CGPoint(x: boundsRect.minX, y: boundsRect.maxY),
+                CGPoint(x: boundsRect.minX, y: boundsRect.minY)
+            ]
+            for i in 0..<(edges.count - 1) {
+                if segmentIntersects(a: edges[i], b: edges[i + 1], queryRect: queryRect, path: path, rectMode: rectMode) {
+                    return true
+                }
+            }
+            let center = CGPoint(x: boundsRect.midX, y: boundsRect.midY)
+            return rectMode ? queryRect.contains(center) : path.contains(center)
+        }
+        guard points.count >= 2 else {
+            return points.first.map { rectMode ? queryRect.contains($0) : path.contains($0) } ?? false
+        }
+        for i in 0..<(points.count - 1) {
+            if segmentIntersects(a: points[i], b: points[i + 1], queryRect: queryRect, path: path, rectMode: rectMode) {
+                return true
+            }
+        }
+        return false
+    }
+
+    private func segmentIntersects(a: CGPoint, b: CGPoint, queryRect: CGRect, path: UIBezierPath, rectMode: Bool) -> Bool {
+        let segRect = CGRect(x: min(a.x, b.x), y: min(a.y, b.y), width: abs(b.x - a.x), height: abs(b.y - a.y))
+        guard queryRect.intersects(segRect.insetBy(dx: -2, dy: -2)) else { return false }
+        let dist = hypot(b.x - a.x, b.y - a.y)
+        let steps = max(1, Int(ceil(dist / 6.0)))
+        for s in 0...steps {
+            let t = CGFloat(s) / CGFloat(steps)
+            let p = CGPoint(x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t)
+            if rectMode ? queryRect.contains(p) : path.contains(p) {
+                return true
+            }
+        }
+        return false
     }
 
     // MARK: - Live Translation & Scaling
@@ -397,6 +489,7 @@ final class LassoOverlayView: UIView {
         interactionMode = mode
         dragStartPoint = point
         initialBounds = selectionBounds
+        initialFreehandPath = freehandPath?.copy() as? UIBezierPath
         initialSnapshot = host.lassoDidBeginLiveTransform()
         initialDrawing = host.currentDrawingForLasso
         initialPage = host.currentPageForLasso
@@ -439,11 +532,11 @@ final class LassoOverlayView: UIView {
         setNeedsDisplay()
     }
 
-    private func applyLiveScale(_ scale: CGFloat) {
+    private func applyLiveScale(_ scale: CGFloat, anchor: CGPoint) {
         guard let host, let basePage = initialPage else { return }
 
-        let ax = initialBounds.minX
-        let ay = initialBounds.minY
+        let ax = anchor.x
+        let ay = anchor.y
         let scaleTransform = CGAffineTransform(translationX: -ax, y: -ay)
             .concatenating(CGAffineTransform(scaleX: scale, y: scale))
             .concatenating(CGAffineTransform(translationX: ax, y: ay))
@@ -454,12 +547,13 @@ final class LassoOverlayView: UIView {
         }
 
         var page = basePage
+        let widthFactor = sqrt(scale)
         for i in page.customStrokes.indices where selectedCustomIDs.contains(page.customStrokes[i].id) {
             page.customStrokes[i].points = page.customStrokes[i].points.map {
                 let p = $0.cgPoint.applying(scaleTransform)
                 return CodablePoint(p)
             }
-            page.customStrokes[i].lineWidth = max(1, page.customStrokes[i].lineWidth * scale)
+            page.customStrokes[i].lineWidth = max(1.0, min(22.0, page.customStrokes[i].lineWidth * widthFactor))
         }
         for i in page.textBoxes.indices where selectedTextIDs.contains(page.textBoxes[i].id) {
             page.textBoxes[i].frame = page.textBoxes[i].frame.applying(scaleTransform)
@@ -474,12 +568,7 @@ final class LassoOverlayView: UIView {
             page.revealers[i].frame = page.revealers[i].frame.applying(scaleTransform)
         }
 
-        selectionBounds = CGRect(
-            x: initialBounds.minX,
-            y: initialBounds.minY,
-            width: initialBounds.width * scale,
-            height: initialBounds.height * scale
-        )
+        selectionBounds = initialBounds.applying(scaleTransform)
         host.lassoDidUpdateLiveState(drawing: PKDrawing(strokes: strokes), page: page)
         setNeedsDisplay()
     }
@@ -693,13 +782,16 @@ final class LassoOverlayView: UIView {
             }
 
             if hasMovableItems {
-                let handle = scaleHandleRect.insetBy(dx: 4, dy: 4)
-                UIColor.systemBlue.setFill()
-                cg.fillEllipse(in: handle)
-                UIColor.white.setStroke()
-                cg.setLineWidth(2.0)
-                cg.setLineDash(phase: 0, lengths: [])
-                cg.strokeEllipse(in: handle)
+                let corners: [ScaleCorner] = [.topLeft, .topRight, .bottomLeft, .bottomRight]
+                for corner in corners {
+                    let handle = handleRect(for: corner).insetBy(dx: 9, dy: 9)
+                    UIColor.white.setFill()
+                    cg.fillEllipse(in: handle)
+                    UIColor.systemBlue.setStroke()
+                    cg.setLineWidth(2.4)
+                    cg.setLineDash(phase: 0, lengths: [])
+                    cg.strokeEllipse(in: handle)
+                }
             }
             cg.restoreGState()
         }

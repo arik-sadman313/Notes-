@@ -750,11 +750,10 @@ enum CustomStrokeRenderer {
             strokeSmoothPath(wavePts, in: cg)
 
         case .doubleWavyLine:
-            let gap = max(3.2, lineWidth * 1.1)
-            let amp = max(2.4, lineWidth * 0.8)
+            let gap = max(3.2, lineWidth * 1.15)
+            let amp = max(2.2, lineWidth * 0.72)
             let wl = max(14, lineWidth * 4.2)
-            let upper = generateWavePoints(along: offsetPolyline(points, by: -gap), amplitude: amp, wavelength: wl)
-            let lower = generateWavePoints(along: offsetPolyline(points, by: gap), amplitude: amp, wavelength: wl)
+            let (upper, lower) = generateDoubleWavePoints(along: points, gap: gap, amplitude: amp, wavelength: wl)
             strokeSmoothPath(upper, in: cg)
             strokeSmoothPath(lower, in: cg)
         }
@@ -845,8 +844,28 @@ enum CustomStrokeRenderer {
         return result
     }
 
+    private static func vertexNormals(along points: [CGPoint]) -> [CGPoint] {
+        guard points.count >= 2 else { return Array(repeating: CGPoint(x: 0, y: 1), count: points.count) }
+        var normals: [CGPoint] = []
+        normals.reserveCapacity(points.count)
+        for i in 0..<points.count {
+            let prev = points[max(0, i - 1)]
+            let next = points[min(points.count - 1, i + 1)]
+            let dx = next.x - prev.x
+            let dy = next.y - prev.y
+            let len = hypot(dx, dy)
+            if len > 0.001 {
+                normals.append(CGPoint(x: -dy / len, y: dx / len))
+            } else {
+                normals.append(normals.last ?? CGPoint(x: 0, y: 1))
+            }
+        }
+        return normals
+    }
+
     private static func generateWavePoints(along points: [CGPoint], amplitude: CGFloat, wavelength: CGFloat) -> [CGPoint] {
         guard points.count >= 2 else { return points }
+        let normals = vertexNormals(along: points)
         var result: [CGPoint] = []
         var totalArc: CGFloat = 0
         let step: CGFloat = 2.5
@@ -854,17 +873,21 @@ enum CustomStrokeRenderer {
         for i in 0..<(points.count - 1) {
             let p0 = points[i]
             let p1 = points[i + 1]
+            let n0 = normals[i]
+            let n1 = normals[i + 1]
             let dx = p1.x - p0.x
             let dy = p1.y - p0.y
             let segLen = hypot(dx, dy)
             guard segLen > 0.01 else { continue }
-            let nx = -dy / segLen
-            let ny = dx / segLen
             let steps = max(1, Int(ceil(segLen / step)))
             for s in 0..<steps {
                 let t = CGFloat(s) / CGFloat(steps)
                 let bx = p0.x + dx * t
                 let by = p0.y + dy * t
+                var nx = n0.x + (n1.x - n0.x) * t
+                var ny = n0.y + (n1.y - n0.y) * t
+                let nLen = hypot(nx, ny)
+                if nLen > 0.001 { nx /= nLen; ny /= nLen }
                 let arc = totalArc + segLen * t
                 let phase = (arc / wavelength) * 2.0 * .pi
                 let offset = sin(phase) * amplitude
@@ -872,10 +895,55 @@ enum CustomStrokeRenderer {
             }
             totalArc += segLen
         }
-        if let last = points.last {
-            result.append(last)
+        if let last = points.last, let ln = normals.last {
+            let phase = (totalArc / wavelength) * 2.0 * .pi
+            let offset = sin(phase) * amplitude
+            result.append(CGPoint(x: last.x + ln.x * offset, y: last.y + ln.y * offset))
         }
         return result
+    }
+
+    private static func generateDoubleWavePoints(along points: [CGPoint], gap: CGFloat, amplitude: CGFloat, wavelength: CGFloat) -> ([CGPoint], [CGPoint]) {
+        guard points.count >= 2 else { return (points, points) }
+        let normals = vertexNormals(along: points)
+        var upper: [CGPoint] = []
+        var lower: [CGPoint] = []
+        var totalArc: CGFloat = 0
+        let step: CGFloat = 2.5
+
+        for i in 0..<(points.count - 1) {
+            let p0 = points[i]
+            let p1 = points[i + 1]
+            let n0 = normals[i]
+            let n1 = normals[i + 1]
+            let dx = p1.x - p0.x
+            let dy = p1.y - p0.y
+            let segLen = hypot(dx, dy)
+            guard segLen > 0.01 else { continue }
+            let steps = max(1, Int(ceil(segLen / step)))
+            for s in 0..<steps {
+                let t = CGFloat(s) / CGFloat(steps)
+                let bx = p0.x + dx * t
+                let by = p0.y + dy * t
+                var nx = n0.x + (n1.x - n0.x) * t
+                var ny = n0.y + (n1.y - n0.y) * t
+                let nLen = hypot(nx, ny)
+                if nLen > 0.001 { nx /= nLen; ny /= nLen }
+                let arc = totalArc + segLen * t
+                let phase = (arc / wavelength) * 2.0 * .pi
+                let wave = sin(phase) * amplitude
+                upper.append(CGPoint(x: bx + nx * (wave - gap), y: by + ny * (wave - gap)))
+                lower.append(CGPoint(x: bx + nx * (wave + gap), y: by + ny * (wave + gap)))
+            }
+            totalArc += segLen
+        }
+        if let last = points.last, let ln = normals.last {
+            let phase = (totalArc / wavelength) * 2.0 * .pi
+            let wave = sin(phase) * amplitude
+            upper.append(CGPoint(x: last.x + ln.x * (wave - gap), y: last.y + ln.y * (wave - gap)))
+            lower.append(CGPoint(x: last.x + ln.x * (wave + gap), y: last.y + ln.y * (wave + gap)))
+        }
+        return (upper, lower)
     }
 
     private static func sampleEllipsePoints(in rect: CGRect, count: Int) -> [CGPoint] {

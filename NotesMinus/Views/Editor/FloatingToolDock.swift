@@ -58,13 +58,30 @@ struct FloatingToolDock: View {
 
     private func visibleIconColor(for hex: String) -> Color {
         let ui = UIColor(hex: hex)
-        if colorScheme == .dark && ui.perceivedLuminance < 0.16 {
-            return .white
-        }
-        if colorScheme == .light && ui.perceivedLuminance > 0.92 {
-            return .black
+        if colorScheme == .dark {
+            if ui.perceivedLuminance < 0.24 {
+                return Color(white: 0.94)
+            }
+            if ui.perceivedLuminance < 0.42 {
+                var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 1
+                ui.getRed(&r, green: &g, blue: &b, alpha: &a)
+                return Color(
+                    red: min(1.0, r * 1.35 + 0.16),
+                    green: min(1.0, g * 1.35 + 0.16),
+                    blue: min(1.0, b * 1.35 + 0.16)
+                )
+            }
+        } else if ui.perceivedLuminance > 0.90 {
+            return Color(white: 0.15)
         }
         return Color(ui)
+    }
+
+    private func swatchStrokeColor(isSelected: Bool) -> Color {
+        if isSelected {
+            return colorScheme == .dark ? .white : Color.accentColor
+        }
+        return colorScheme == .dark ? Color.white.opacity(0.32) : Color.black.opacity(0.26)
     }
 
     var body: some View {
@@ -122,35 +139,7 @@ struct FloatingToolDock: View {
     private var horizontalAccessoryStrip: some View {
         if showQuickColorBar && dockState.selectedSlot.kind.supportsColorAndWidth {
             quickColorAndWidthPill
-        } else if showQuickColorBar && dockState.selectedSlot.kind == .lasso {
-            lassoModePill
         }
-    }
-
-    private var lassoModePill: some View {
-        HStack(spacing: 10) {
-            Picker("Mode", selection: $dockState.lassoRectMode) {
-                Label("Freehand", systemImage: "lasso").tag(false)
-                Label("Rectangle", systemImage: "rectangle.dashed").tag(true)
-            }
-            .pickerStyle(.segmented)
-            .frame(width: 190)
-
-            Divider()
-                .frame(height: 18)
-
-            Toggle(isOn: $dockState.lassoIncludesAnnotations) {
-                Label("Text & Stamps", systemImage: "text.below.photo")
-                    .font(.caption.weight(.medium))
-            }
-            .toggleStyle(.button)
-            .controlSize(.small)
-        }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 5)
-        .background(.ultraThickMaterial, in: Capsule())
-        .overlay(Capsule().stroke(Color.primary.opacity(0.12), lineWidth: 1))
-        .shadow(color: .black.opacity(0.12), radius: 8, y: 2)
     }
 
     private var quickColorAndWidthPill: some View {
@@ -244,6 +233,7 @@ struct FloatingToolDock: View {
             insertMenuButton
             rulerButton
             styleButton
+            dockPositionButton
             settingsButton
 
             Button {
@@ -270,8 +260,8 @@ struct FloatingToolDock: View {
 
     private var verticalRailDock: some View {
         HStack(alignment: .center, spacing: 6) {
-            if dockPosition == .right && showQuickColorBar && dockState.selectedSlot.kind == .lasso {
-                lassoModePill
+            if dockPosition == .right && showQuickColorBar && dockState.selectedSlot.kind.supportsColorAndWidth {
+                verticalQuickColorPill
             }
 
             VStack(spacing: 8) {
@@ -283,7 +273,7 @@ struct FloatingToolDock: View {
                                 isSelected: slot.id == dockState.selectedSlotID,
                                 iconColor: slot.kind.supportsColorAndWidth
                                     ? visibleIconColor(for: slot.colorHex)
-                                    : (slot.id == dockState.selectedSlotID ? Color.accentColor : Color.primary),
+                                    : (slot.id == dockState.selectedSlotID ? (colorScheme == .dark ? .white : Color.accentColor) : .primary),
                                 compact: true
                             ) {
                                 if dockState.selectedSlotID == slot.id, slot.kind.supportsColorAndWidth {
@@ -297,7 +287,7 @@ struct FloatingToolDock: View {
                     }
                     .padding(.vertical, 4)
                 }
-                .frame(maxHeight: 360)
+                .frame(maxHeight: 420)
 
                 Divider()
                     .frame(width: 34)
@@ -305,6 +295,7 @@ struct FloatingToolDock: View {
                 insertMenuButton
                 rulerButton
                 styleButton
+                dockPositionButton
                 settingsButton
 
                 Button {
@@ -324,14 +315,90 @@ struct FloatingToolDock: View {
             .background(.ultraThickMaterial, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
             .overlay(
                 RoundedRectangle(cornerRadius: 22, style: .continuous)
-                    .stroke(Color.primary.opacity(0.12), lineWidth: 1)
+                    .stroke(Color.primary.opacity(0.16), lineWidth: 1)
             )
             .shadow(color: .black.opacity(0.18), radius: 14, y: 5)
 
-            if dockPosition == .left && showQuickColorBar && dockState.selectedSlot.kind == .lasso {
-                lassoModePill
+            if dockPosition == .left && showQuickColorBar && dockState.selectedSlot.kind.supportsColorAndWidth {
+                verticalQuickColorPill
             }
         }
+    }
+
+    private var verticalQuickColorPill: some View {
+        VStack(spacing: 8) {
+            ForEach(quickColors.prefix(5), id: \.self) { hex in
+                let isSelected = dockState.selectedSlot.colorHex.uppercased() == hex.uppercased()
+                Button {
+                    if let idx = dockState.slots.firstIndex(where: { $0.id == dockState.selectedSlot.id }) {
+                        dockState.slots[idx].colorHex = hex
+                    }
+                    onToolActivated?()
+                } label: {
+                    Circle()
+                        .fill(visibleSwatchColor(for: hex))
+                        .frame(width: 19, height: 19)
+                        .overlay(
+                            Circle().stroke(swatchStrokeColor(isSelected: isSelected), lineWidth: isSelected ? 2.6 : 1)
+                        )
+                }
+                .buttonStyle(.plain)
+            }
+
+            ColorPicker("", selection: activeColorBinding, supportsOpacity: false)
+                .labelsHidden()
+                .frame(width: 22, height: 22)
+
+            Divider().frame(width: 18)
+
+            ForEach([2.0, 6.0, 14.0], id: \.self) { width in
+                let isMatch = abs(dockState.selectedSlot.width - width) < 1.6
+                Button {
+                    if let idx = dockState.slots.firstIndex(where: { $0.id == dockState.selectedSlot.id }) {
+                        dockState.slots[idx].width = width
+                    }
+                    onToolActivated?()
+                } label: {
+                    ZStack {
+                        Circle()
+                            .fill(isMatch ? Color.accentColor.opacity(0.28) : Color.clear)
+                            .frame(width: 24, height: 24)
+                        Circle()
+                            .fill(visibleIconColor(for: dockState.selectedSlot.colorHex))
+                            .frame(width: max(4, min(13, width * 0.9)), height: max(4, min(13, width * 0.9)))
+                    }
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(.horizontal, 7)
+        .padding(.vertical, 10)
+        .background(.ultraThickMaterial, in: Capsule())
+        .overlay(Capsule().stroke(Color.primary.opacity(0.16), lineWidth: 1))
+        .shadow(color: .black.opacity(0.14), radius: 8, y: 3)
+    }
+
+    private var dockPositionButton: some View {
+        Menu {
+            ForEach(DockPosition.allCases) { pos in
+                Button {
+                    withAnimation(.spring(response: 0.25)) {
+                        dockPosition = pos
+                    }
+                } label: {
+                    Label(
+                        pos.displayName,
+                        systemImage: dockPosition == pos ? "checkmark" : pos.systemImage
+                    )
+                }
+            }
+        } label: {
+            Image(systemName: dockPosition.systemImage)
+                .font(.system(size: 14, weight: .semibold))
+                .frame(width: 32, height: 32)
+                .foregroundStyle(.primary)
+        }
+        .help("Move Toolbar (Top / Bottom / Left / Right)")
     }
 
     private var insertMenuButton: some View {
@@ -442,7 +509,7 @@ private struct ToolSlotButton: View {
             VStack(spacing: compact ? 2 : 3) {
                 ZStack {
                     RoundedRectangle(cornerRadius: 10, style: .continuous)
-                        .fill(isSelected ? Color.accentColor.opacity(0.18) : Color.primary.opacity(0.06))
+                        .fill(isSelected ? Color.accentColor.opacity(0.24) : Color.primary.opacity(0.10))
                         .frame(width: compact ? 38 : 42, height: compact ? 32 : 34)
 
                     Image(systemName: slot.kind.systemImage)
@@ -455,14 +522,14 @@ private struct ToolSlotButton: View {
                         .font(.system(size: 9.5, weight: isSelected ? .bold : .medium))
                         .lineLimit(1)
                         .minimumScaleFactor(0.75)
-                        .foregroundStyle(isSelected ? Color.accentColor : .secondary)
+                        .foregroundStyle(isSelected ? Color.accentColor : Color.primary.opacity(0.78))
                 }
             }
             .frame(width: compact ? 44 : 58)
             .padding(.vertical, 2)
             .overlay(
                 RoundedRectangle(cornerRadius: 11, style: .continuous)
-                    .stroke(isSelected ? Color.accentColor : Color.clear, lineWidth: 1.5)
+                    .stroke(isSelected ? Color.accentColor : Color.primary.opacity(0.08), lineWidth: isSelected ? 1.8 : 0.5)
             )
         }
         .buttonStyle(.plain)
@@ -520,7 +587,7 @@ private struct ToolStylePopover: View {
                             .frame(width: 28, height: 28)
                             .overlay(
                                 Circle()
-                                    .stroke(slot.colorHex.uppercased() == hex.uppercased() ? Color.accentColor : Color.primary.opacity(0.28), lineWidth: slot.colorHex.uppercased() == hex.uppercased() ? 2.5 : 1)
+                                    .stroke(slot.colorHex.uppercased() == hex.uppercased() ? Color.accentColor : Color.primary.opacity(0.45), lineWidth: slot.colorHex.uppercased() == hex.uppercased() ? 2.8 : 1.2)
                             )
                     }
                     .buttonStyle(.plain)
