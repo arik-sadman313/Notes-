@@ -10,12 +10,34 @@ final class NotesMinusUITests: XCTestCase {
         app.launch()
     }
 
+    override func tearDownWithError() throws {
+        captureScreenshot(named: "99_teardown_\(name)")
+    }
+
     private func captureScreenshot(named name: String) {
         let shot = XCUIScreen.main.screenshot()
         let attachment = XCTAttachment(screenshot: shot)
         attachment.name = name
         attachment.lifetime = .keepAlways
         add(attachment)
+    }
+
+    private func navigateBackToLibrary() {
+        let backLabels = ["All Notes", "Notes-", "Back"]
+        for label in backLabels {
+            let btn = app.navigationBars.buttons[label]
+            if btn.exists && btn.isHittable {
+                btn.tap()
+                if app.buttons["library.quick.Mind Map"].waitForExistence(timeout: 3) {
+                    return
+                }
+            }
+        }
+        if app.navigationBars.buttons.count > 1 {
+            app.navigationBars.buttons.element(boundBy: 1).tap()
+        } else {
+            app.navigationBars.buttons.element(boundBy: 0).tap()
+        }
     }
 
     private func openNewNotebook() {
@@ -175,13 +197,16 @@ final class NotesMinusUITests: XCTestCase {
         let dragHandle = app.descendants(matching: .any)["studyWidget.dragHandle"].firstMatch
         if dragHandle.exists {
             let beforeFrame = dragHandle.frame
-            dragHandle.press(forDuration: 0.05, thenDragTo: dragHandle.coordinate(withNormalizedOffset: CGVector(dx: -1.0, dy: 2.0)))
+            let startCoord = dragHandle.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+            let endCoord = startCoord.withOffset(CGVector(dx: -80, dy: 80))
+            startCoord.press(forDuration: 0.05, thenDragTo: endCoord)
+            RunLoop.current.run(until: Date().addingTimeInterval(0.25))
             XCTAssertNotEqual(dragHandle.frame.origin.y, beforeFrame.origin.y, accuracy: 2.0)
         }
         captureScreenshot(named: "05_study_tools")
 
         // Back to Library -> Mind Map & Flashcards
-        app.navigationBars.buttons.element(boundBy: 0).tap()
+        navigateBackToLibrary()
         let mindMapTile = app.buttons["library.quick.Mind Map"]
         if mindMapTile.waitForExistence(timeout: 5) {
             mindMapTile.tap()
@@ -193,7 +218,7 @@ final class NotesMinusUITests: XCTestCase {
             XCTAssertTrue(addBranch.waitForExistence(timeout: 5))
             addBranch.tap()
             captureScreenshot(named: "06_mindmap")
-            app.navigationBars.buttons.element(boundBy: 0).tap()
+            navigateBackToLibrary()
         }
 
         let flashTile = app.buttons["library.quick.Flashcards"]

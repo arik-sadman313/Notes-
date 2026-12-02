@@ -42,6 +42,7 @@ jobs:
             -scheme NotesMinus \
             -configuration Debug \
             -destination "id=$SIM_ID" \
+            ONLY_ACTIVE_ARCH=YES \
             -derivedDataPath build/TestDerivedData \
             -resultBundlePath build/TestResults.xcresult \
             CODE_SIGNING_ALLOWED=NO \

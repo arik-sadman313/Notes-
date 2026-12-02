@@ -405,7 +405,8 @@ final class NotebookCanvasViewController: UIViewController, UIScrollViewDelegate
         scrollView.addSubview(contentView)
 
         activeMetricsProxy.isUserInteractionEnabled = false
-        activeMetricsProxy.backgroundColor = .clear
+        activeMetricsProxy.frame = CGRect(x: 8, y: 8, width: 12, height: 12)
+        activeMetricsProxy.backgroundColor = UIColor.white.withAlphaComponent(0.01)
         activeMetricsProxy.isAccessibilityElement = true
         activeMetricsProxy.accessibilityIdentifier = "canvas.metrics"
         activeMetricsProxy.accessibilityLabel = "Canvas Metrics"
@@ -419,6 +420,7 @@ final class NotebookCanvasViewController: UIViewController, UIScrollViewDelegate
         recalculateLayout(forceRemount: true)
         applyToolStateToMountedPages()
         hasAppliedInitialToolState = true
+        updateActiveMetricsProxy()
     }
 
     override func viewDidAppear(_ animated: Bool) {
@@ -433,6 +435,7 @@ final class NotebookCanvasViewController: UIViewController, UIScrollViewDelegate
             scrollToPage(index: pending, animated: false)
         }
         updateVisiblePages()
+        updateActiveMetricsProxy()
     }
 
     override func viewWillDisappear(_ animated: Bool) {
