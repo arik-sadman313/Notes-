@@ -53,6 +53,7 @@ final class NotesMinusUITests: XCTestCase {
 
         let scroll = app.scrollViews["canvas.scrollView"]
         XCTAssertTrue(scroll.waitForExistence(timeout: 8), "Expected NoteEditor canvas.scrollView")
+        tapDockTool("pen")
     }
 
     private func canvasMetrics() -> [String: Int] {
@@ -80,29 +81,34 @@ final class NotesMinusUITests: XCTestCase {
 
     private func tapDockTool(_ rawKind: String) {
         let btn = app.buttons["dock.tool.\(rawKind)"]
+        if btn.exists && btn.isHittable {
+            if !btn.isSelected { btn.tap() }
+            return
+        }
         let scroll = app.scrollViews["dock.toolsScroll"]
-        for _ in 0..<4 {
+        let likelyLeftSide = ["pen", "monoline", "fountainPen", "pencil", "highlighter", "watercolor", "crayon"].contains(rawKind)
+        for _ in 0..<5 {
             if btn.exists && btn.isHittable {
-                btn.tap()
+                if !btn.isSelected { btn.tap() }
                 return
             }
             if scroll.exists {
-                scroll.swipeLeft()
+                if likelyLeftSide { scroll.swipeRight() } else { scroll.swipeLeft() }
                 RunLoop.current.run(until: Date().addingTimeInterval(0.15))
             }
         }
-        for _ in 0..<4 {
+        for _ in 0..<7 {
             if btn.exists && btn.isHittable {
-                btn.tap()
+                if !btn.isSelected { btn.tap() }
                 return
             }
             if scroll.exists {
-                scroll.swipeRight()
+                if likelyLeftSide { scroll.swipeLeft() } else { scroll.swipeRight() }
                 RunLoop.current.run(until: Date().addingTimeInterval(0.15))
             }
         }
         XCTAssertTrue(btn.waitForExistence(timeout: 3), "Tool \(rawKind) not found in dock")
-        btn.tap()
+        if !btn.isSelected { btn.tap() }
     }
 
     func testFullCanvasHandwritingQuadrantsUndoCustomPensEraserLasso() {

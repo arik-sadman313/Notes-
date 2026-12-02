@@ -588,6 +588,7 @@ private struct ToolSlotButton: View {
         .buttonStyle(.plain)
         .help(slot.kind.displayName)
         .accessibilityIdentifier("dock.tool.\(slot.kind.rawValue)")
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 }
 
