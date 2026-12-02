@@ -35,6 +35,7 @@ struct NewNoteSheet: View {
             Form {
                 Section("Title & Location") {
                     TextField("Untitled Note", text: $title)
+                        .accessibilityIdentifier("newNote.titleField")
 
                     if !folders.isEmpty {
                         Picker("Folder", selection: $selectedFolderID) {
@@ -118,6 +119,7 @@ struct NewNoteSheet: View {
                         dismiss()
                     }
                     .fontWeight(.semibold)
+                    .accessibilityIdentifier("newNote.createButton")
                 }
             }
         }

@@ -313,6 +313,7 @@ final class NotebookCanvasViewController: UIViewController, UIScrollViewDelegate
 
     private let scrollView = CanvasScrollView()
     private let contentView = UIView()
+    private let activeMetricsProxy = UIView(frame: CGRect(x: 0, y: 0, width: 2, height: 2))
     private var toolPicker: PKToolPicker?
 
     private var pages: [NotePage]
@@ -398,9 +399,17 @@ final class NotebookCanvasViewController: UIViewController, UIScrollViewDelegate
         scrollView.delaysContentTouches = false
         scrollView.canCancelContentTouches = false
         scrollView.keyboardDismissMode = .interactive
+        scrollView.accessibilityIdentifier = "canvas.scrollView"
         view.addSubview(scrollView)
 
         scrollView.addSubview(contentView)
+
+        activeMetricsProxy.isUserInteractionEnabled = false
+        activeMetricsProxy.backgroundColor = .clear
+        activeMetricsProxy.isAccessibilityElement = true
+        activeMetricsProxy.accessibilityIdentifier = "canvas.metrics"
+        activeMetricsProxy.accessibilityLabel = "Canvas Metrics"
+        view.addSubview(activeMetricsProxy)
 
         let pencilInteraction = UIPencilInteraction()
         pencilInteraction.delegate = self
@@ -732,6 +741,7 @@ final class NotebookCanvasViewController: UIViewController, UIScrollViewDelegate
 
         container.onLassoSelectionChanged = { [weak self] info in
             guard let self else { return }
+            self.updateActiveMetricsProxy()
             self.delegate?.canvasController(self, didSelectLasso: info)
         }
 
@@ -1061,6 +1071,7 @@ final class NotebookCanvasViewController: UIViewController, UIScrollViewDelegate
     }
 
     private func notifyUndoState() {
+        updateActiveMetricsProxy()
         let canUndo = globalUndoPageIDs.contains(where: { mountedPages[$0]?.canUndoPage == true })
             || (activeContainer?.canUndoPage ?? false)
         let canRedo = globalRedoPageIDs.contains(where: { mountedPages[$0]?.canRedoPage == true })
@@ -1070,6 +1081,14 @@ final class NotebookCanvasViewController: UIViewController, UIScrollViewDelegate
             lastReportedCanRedo = canRedo
             delegate?.canvasController(self, didUpdateUndoState: canUndo, canRedo: canRedo)
         }
+    }
+
+    private func updateActiveMetricsProxy() {
+        guard let c = activeContainer else {
+            activeMetricsProxy.accessibilityValue = "unmounted"
+            return
+        }
+        activeMetricsProxy.accessibilityValue = "pk=\(c.canvasView.drawing.strokes.count),custom=\(c.page.customStrokes.count),text=\(c.page.textBoxes.count),stamps=\(c.page.stamps.count),imgs=\(c.page.images.count),rev=\(c.page.revealers.count),lasso=\(c.lassoOverlay.hasSelection ? 1 : 0)"
     }
 
     private func centerContentIfNeeded() {

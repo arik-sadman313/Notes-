@@ -7,7 +7,7 @@ on:
 
 jobs:
   build-ipa:
-    name: Build Unsigned IPA
+    name: Build & Test iOS App
     runs-on: macos-15
 
     steps:
@@ -16,6 +16,58 @@ jobs:
 
       - name: Show Xcode version
         run: xcodebuild -version
+
+      - name: Run Unit & UI Tests on iPad Simulator
+        run: |
+          SIM_ID=$(xcrun simctl list devices available -j | python3 -c '
+          import json, sys
+          data = json.load(sys.stdin)
+          candidates = []
+          for runtime, devs in data.get("devices", {}).items():
+              if "iOS" not in runtime:
+                  continue
+              for d in devs:
+                  if d.get("isAvailable") and "iPad" in d.get("name", ""):
+                      candidates.append((runtime, d["name"], d["udid"]))
+          candidates.sort(key=lambda x: ("Pro" in x[1], "13" in x[1], x[0], x[1]), reverse=True)
+          print(candidates[0][2] if candidates else "")
+          ')
+          echo "Using iPad Simulator UDID: $SIM_ID"
+          test -n "$SIM_ID"
+          xcrun simctl boot "$SIM_ID" || true
+          xcrun simctl bootstatus "$SIM_ID" -b
+          set -o pipefail
+          xcodebuild test \
+            -project NotesMinus.xcodeproj \
+            -scheme NotesMinus \
+            -configuration Debug \
+            -destination "id=$SIM_ID" \
+            -derivedDataPath build/TestDerivedData \
+            -resultBundlePath build/TestResults.xcresult \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY=""
+
+      - name: Export Test Screenshots & Logs
+        if: always()
+        run: |
+          mkdir -p build/test-screenshots
+          if [ -d build/TestResults.xcresult ]; then
+            xcrun xcresulttool export attachments \
+              --path build/TestResults.xcresult \
+              --output-path build/test-screenshots || true
+            ls -la build/test-screenshots
+          fi
+
+      - name: Upload Test Results & Screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: NotesMinus-test-artifacts
+          path: |
+            build/test-screenshots
+            build/TestResults.xcresult
+          if-no-files-found: warn
 
       - name: Build iOS app (Release, unsigned)
         run: |

@@ -162,6 +162,7 @@ struct NoteEditorView: View {
                 }
                 .pickerStyle(.segmented)
                 .frame(maxWidth: 168)
+                .accessibilityIdentifier("editor.modePicker")
             }
 
             ToolbarItemGroup(placement: .topBarTrailing) {
@@ -173,6 +174,7 @@ struct NoteEditorView: View {
                 }
                 .disabled(!canUndo)
                 .help("Undo")
+                .accessibilityIdentifier("editor.undoButton")
 
                 Button {
                     commandProxy.redo()
@@ -182,6 +184,7 @@ struct NoteEditorView: View {
                 }
                 .disabled(!canRedo)
                 .help("Redo")
+                .accessibilityIdentifier("editor.redoButton")
 
                 Button {
                     allowsFingerDrawing.toggle()
@@ -190,6 +193,7 @@ struct NoteEditorView: View {
                         .foregroundStyle(allowsFingerDrawing ? Color.accentColor : Color.primary)
                 }
                 .help(allowsFingerDrawing ? "Finger & Pencil Writing ON" : "Apple Pencil Only (Finger scrolls)")
+                .accessibilityIdentifier("editor.fingerToggle")
 
                 Button {
                     withAnimation(.easeInOut(duration: 0.2)) {
@@ -405,6 +409,7 @@ struct NoteEditorView: View {
                     Image(systemName: "ellipsis.circle")
                         .foregroundStyle(.primary)
                 }
+                .accessibilityIdentifier("editor.moreMenu")
             }
         }
         .onAppear {
@@ -1597,6 +1602,7 @@ private struct LassoActionBar: View {
                             .foregroundStyle(.primary)
                     }
                     .buttonStyle(.plain)
+                    .accessibilityIdentifier("lassoBar.copy")
 
                     Button(action: onCut) {
                         Label("Cut", systemImage: "scissors")
@@ -1604,6 +1610,7 @@ private struct LassoActionBar: View {
                             .foregroundStyle(.primary)
                     }
                     .buttonStyle(.plain)
+                    .accessibilityIdentifier("lassoBar.cut")
 
                     Button(action: onDuplicate) {
                         Label("Dup", systemImage: "plus.square.on.square")
@@ -1611,6 +1618,7 @@ private struct LassoActionBar: View {
                             .foregroundStyle(.primary)
                     }
                     .buttonStyle(.plain)
+                    .accessibilityIdentifier("lassoBar.duplicate")
                 }
 
                 if let onPaste {
@@ -1657,6 +1665,7 @@ private struct LassoActionBar: View {
                 }
                 .buttonStyle(.borderedProminent)
                 .controlSize(.mini)
+                .accessibilityIdentifier("lassoBar.done")
             }
             .padding(.horizontal, 14)
             .padding(.vertical, 8)

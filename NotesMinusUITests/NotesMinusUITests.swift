@@ -1,0 +1,205 @@
+import XCTest
+
+final class NotesMinusUITests: XCTestCase {
+
+    private var app: XCUIApplication!
+
+    override func setUpWithError() throws {
+        continueAfterFailure = false
+        app = XCUIApplication()
+        app.launch()
+    }
+
+    private func captureScreenshot(named name: String) {
+        let shot = XCUIScreen.main.screenshot()
+        let attachment = XCTAttachment(screenshot: shot)
+        attachment.name = name
+        attachment.lifetime = .keepAlways
+        add(attachment)
+    }
+
+    private func openNewNotebook() {
+        let newNoteBtn = app.buttons["library.quick.New Notebook"]
+        XCTAssertTrue(newNoteBtn.waitForExistence(timeout: 8), "Expected Quick Action New Notebook button")
+        newNoteBtn.tap()
+
+        let createBtn = app.buttons["newNote.createButton"]
+        XCTAssertTrue(createBtn.waitForExistence(timeout: 5))
+        createBtn.tap()
+
+        let scroll = app.scrollViews["canvas.scrollView"]
+        XCTAssertTrue(scroll.waitForExistence(timeout: 8), "Expected NoteEditor canvas.scrollView")
+    }
+
+    private func canvasMetrics() -> [String: Int] {
+        let metrics = app.descendants(matching: .any)["canvas.metrics"]
+        guard metrics.waitForExistence(timeout: 4),
+              let raw = metrics.value as? String else {
+            return [:]
+        }
+        var parsed: [String: Int] = [:]
+        for part in raw.split(separator: ",") {
+            let kv = part.split(separator: "=", maxSplits: 1)
+            if kv.count == 2, let val = Int(kv[1]) {
+                parsed[String(kv[0])] = val
+            }
+        }
+        return parsed
+    }
+
+    private func dragStroke(in canvas: XCUIElement, from: CGVector, to: CGVector) {
+        let start = canvas.coordinate(withNormalizedOffset: from)
+        let end = canvas.coordinate(withNormalizedOffset: to)
+        start.press(forDuration: 0.04, thenDragTo: end)
+        RunLoop.current.run(until: Date().addingTimeInterval(0.25))
+    }
+
+    private func tapDockTool(_ rawKind: String) {
+        let btn = app.buttons["dock.tool.\(rawKind)"]
+        let scroll = app.scrollViews["dock.toolsScroll"]
+        for _ in 0..<4 {
+            if btn.exists && btn.isHittable {
+                btn.tap()
+                return
+            }
+            if scroll.exists {
+                scroll.swipeLeft()
+                RunLoop.current.run(until: Date().addingTimeInterval(0.15))
+            }
+        }
+        for _ in 0..<4 {
+            if btn.exists && btn.isHittable {
+                btn.tap()
+                return
+            }
+            if scroll.exists {
+                scroll.swipeRight()
+                RunLoop.current.run(until: Date().addingTimeInterval(0.15))
+            }
+        }
+        XCTAssertTrue(btn.waitForExistence(timeout: 3), "Tool \(rawKind) not found in dock")
+        btn.tap()
+    }
+
+    func testFullCanvasHandwritingQuadrantsUndoCustomPensEraserLasso() {
+        openNewNotebook()
+        let canvas = app.scrollViews["canvas.scrollView"]
+        XCTAssertEqual(canvasMetrics()["pk"], 0)
+
+        // Draw across top-left, top-right, center, bottom-left, bottom-right zones
+        let strokes: [(CGVector, CGVector)] = [
+            (CGVector(dx: 0.22, dy: 0.24), CGVector(dx: 0.36, dy: 0.26)),
+            (CGVector(dx: 0.62, dy: 0.24), CGVector(dx: 0.78, dy: 0.26)),
+            (CGVector(dx: 0.42, dy: 0.46), CGVector(dx: 0.56, dy: 0.48)),
+            (CGVector(dx: 0.22, dy: 0.66), CGVector(dx: 0.36, dy: 0.68)),
+            (CGVector(dx: 0.62, dy: 0.66), CGVector(dx: 0.78, dy: 0.68))
+        ]
+        for (idx, pair) in strokes.enumerated() {
+            dragStroke(in: canvas, from: pair.0, to: pair.1)
+            let expected = idx + 1
+            XCTAssertEqual(canvasMetrics()["pk"], expected, "Dead zone or dropped stroke at region \(idx)")
+        }
+
+        // Undo last stroke, draw a new stroke, and verify undone stroke stays gone
+        let undoBtn = app.buttons["editor.undoButton"]
+        XCTAssertTrue(undoBtn.waitForExistence(timeout: 3) && undoBtn.isEnabled)
+        undoBtn.tap()
+        RunLoop.current.run(until: Date().addingTimeInterval(0.3))
+        XCTAssertEqual(canvasMetrics()["pk"], 4, "Undo must decrement stroke count to 4")
+
+        dragStroke(in: canvas, from: CGVector(dx: 0.42, dy: 0.56), to: CGVector(dx: 0.58, dy: 0.58))
+        XCTAssertEqual(canvasMetrics()["pk"], 5, "Undone stroke must NOT resurrect when drawing next stroke")
+        captureScreenshot(named: "01_all_quadrants_and_undo")
+
+        // Custom Pens: Wavy Line & Double Wavy
+        tapDockTool("wavyLine")
+        dragStroke(in: canvas, from: CGVector(dx: 0.25, dy: 0.34), to: CGVector(dx: 0.65, dy: 0.34))
+        XCTAssertEqual(canvasMetrics()["custom"], 1, "Wavy Line pen must create custom stroke")
+
+        tapDockTool("doubleWavyLine")
+        dragStroke(in: canvas, from: CGVector(dx: 0.25, dy: 0.39), to: CGVector(dx: 0.65, dy: 0.39))
+        XCTAssertEqual(canvasMetrics()["custom"], 2, "Double Wavy pen must create custom stroke")
+        captureScreenshot(named: "02_custom_pens")
+
+        // Pixel Eraser must remain selected across swipes and erase custom strokes
+        tapDockTool("pixelEraser")
+        dragStroke(in: canvas, from: CGVector(dx: 0.40, dy: 0.34), to: CGVector(dx: 0.50, dy: 0.34))
+        XCTAssertEqual(canvasMetrics()["custom"], 1, "Eraser must erase Wavy Line stroke")
+        dragStroke(in: canvas, from: CGVector(dx: 0.40, dy: 0.39), to: CGVector(dx: 0.50, dy: 0.39))
+        XCTAssertEqual(canvasMetrics()["custom"], 0, "Eraser must stay active across swipes and erase Double Wavy")
+        captureScreenshot(named: "03_after_eraser")
+
+        // Lasso Rectangle Marquee + Duplicate
+        tapDockTool("lasso")
+        let rectBtn = app.buttons["Rectangle"]
+        if rectBtn.waitForExistence(timeout: 3) {
+            rectBtn.tap()
+        }
+        dragStroke(in: canvas, from: CGVector(dx: 0.34, dy: 0.40), to: CGVector(dx: 0.66, dy: 0.64))
+        XCTAssertEqual(canvasMetrics()["lasso"], 1, "Lasso Rectangle marquee must select strokes cleanly")
+        captureScreenshot(named: "04_lasso_selected")
+
+        let dupBtn = app.buttons["lassoBar.duplicate"]
+        if dupBtn.waitForExistence(timeout: 2) {
+            let beforePK = canvasMetrics()["pk"] ?? 0
+            dupBtn.tap()
+            RunLoop.current.run(until: Date().addingTimeInterval(0.25))
+            XCTAssertGreaterThan(canvasMetrics()["pk"] ?? 0, beforePK, "Lasso Dup must duplicate selected PKStrokes")
+        }
+        if app.buttons["lassoBar.done"].exists {
+            app.buttons["lassoBar.done"].tap()
+        }
+    }
+
+    func testStudyToolsAndMindMapAndFlashcards() {
+        openNewNotebook()
+
+        let moreMenu = app.buttons["editor.moreMenu"]
+        XCTAssertTrue(moreMenu.waitForExistence(timeout: 4))
+        moreMenu.tap()
+        app.buttons["Calculator"].tap()
+
+        let display = app.descendants(matching: .any)["calc.display"]
+        XCTAssertTrue(display.waitForExistence(timeout: 4))
+        for key in ["5", "+", "3", "+", "2", "="] {
+            app.buttons["calc.key.\(key)"].tap()
+        }
+        XCTAssertEqual(display.label, "10", "Chained calculation 5 + 3 + 2 must equal 10")
+
+        moreMenu.tap()
+        app.buttons["Floating Scratchpad"].tap()
+        XCTAssertTrue(app.buttons["scratchpad.undo"].waitForExistence(timeout: 4))
+        XCTAssertTrue(app.buttons["scratchpad.eraser"].exists)
+        XCTAssertTrue(app.buttons["scratchpad.clear"].exists)
+
+        let dragHandle = app.descendants(matching: .any)["studyWidget.dragHandle"].firstMatch
+        if dragHandle.exists {
+            let beforeFrame = dragHandle.frame
+            dragHandle.press(forDuration: 0.05, thenDragTo: dragHandle.coordinate(withNormalizedOffset: CGVector(dx: -1.0, dy: 2.0)))
+            XCTAssertNotEqual(dragHandle.frame.origin.y, beforeFrame.origin.y, accuracy: 2.0)
+        }
+        captureScreenshot(named: "05_study_tools")
+
+        // Back to Library -> Mind Map & Flashcards
+        app.navigationBars.buttons.element(boundBy: 0).tap()
+        let mindMapTile = app.buttons["library.quick.Mind Map"]
+        if mindMapTile.waitForExistence(timeout: 5) {
+            mindMapTile.tap()
+            let createAlertBtn = app.alerts.buttons["Create"]
+            if createAlertBtn.waitForExistence(timeout: 3) {
+                createAlertBtn.tap()
+            }
+            let addBranch = app.buttons["Add Branch"]
+            XCTAssertTrue(addBranch.waitForExistence(timeout: 5))
+            addBranch.tap()
+            captureScreenshot(named: "06_mindmap")
+            app.navigationBars.buttons.element(boundBy: 0).tap()
+        }
+
+        let flashTile = app.buttons["library.quick.Flashcards"]
+        if flashTile.waitForExistence(timeout: 5) {
+            flashTile.tap()
+            captureScreenshot(named: "07_flashcards")
+        }
+    }
+}

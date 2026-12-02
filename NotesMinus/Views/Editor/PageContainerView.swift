@@ -1660,8 +1660,8 @@ final class PageContainerView: UIView, PKCanvasViewDelegate, UIGestureRecognizer
     private var rightMarginView: RightNoteMarginUIView?
 
     private(set) var canvasView = IsolatedPKCanvasView()
-    private let customInkOverlay = CustomInkOverlayView()
-    private let annotationLayer = PassThroughAnnotationView()
+    let customInkOverlay = CustomInkOverlayView()
+    let annotationLayer = PassThroughAnnotationView()
     let lassoOverlay = LassoOverlayView()
     private let strokeTracker = PassiveStrokeTrackerRecognizer()
 

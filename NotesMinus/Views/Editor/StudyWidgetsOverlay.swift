@@ -62,6 +62,7 @@ struct ScratchpadOverlayView: View {
                 }
                 .buttonStyle(.plain)
                 .help("Toggle Scratchpad Eraser")
+                .accessibilityIdentifier("scratchpad.eraser")
 
                 Button {
                     let nextIdx = ((widthSteps.firstIndex(where: { abs($0 - penWidth) < 0.3 }) ?? 1) + 1) % widthSteps.count
@@ -85,6 +86,7 @@ struct ScratchpadOverlayView: View {
                 }
                 .buttonStyle(.plain)
                 .help("Undo")
+                .accessibilityIdentifier("scratchpad.undo")
 
                 Button {
                     isDarkPaper.toggle()
@@ -129,6 +131,7 @@ struct ScratchpadOverlayView: View {
                 }
                 .buttonStyle(.plain)
                 .help("Clear Scratchpad")
+                .accessibilityIdentifier("scratchpad.clear")
 
                 Button {
                     isPresented = false
@@ -282,6 +285,7 @@ struct CalculatorOverlayView: View {
                         .monospacedDigit()
                         .lineLimit(1)
                         .minimumScaleFactor(0.45)
+                        .accessibilityIdentifier("calc.display")
                 }
             }
             .padding(.horizontal, 10)
@@ -301,6 +305,7 @@ struct CalculatorOverlayView: View {
                             .foregroundStyle(key == "⌫" ? Color.orange : Color.primary)
                     }
                     .buttonStyle(.plain)
+                    .accessibilityIdentifier("calc.key.\(key)")
                 }
             }
 
@@ -317,6 +322,7 @@ struct CalculatorOverlayView: View {
                                 .foregroundStyle(isOperator(key) ? Color.white : Color.primary)
                         }
                         .buttonStyle(.plain)
+                        .accessibilityIdentifier("calc.key.\(key)")
                     }
                 }
             }
@@ -486,6 +492,7 @@ struct TimerOverlayView: View {
                     .font(.system(size: 32, weight: .bold, design: .rounded))
                     .monospacedDigit()
                     .foregroundStyle(didComplete || (isCountdown && remainingSeconds == 0) ? .red : .primary)
+                    .accessibilityIdentifier("timer.display")
 
                 if didComplete {
                     Text("Session Complete!")
@@ -532,6 +539,7 @@ struct TimerOverlayView: View {
                 }
                 .buttonStyle(.borderedProminent)
                 .controlSize(.small)
+                .accessibilityIdentifier("timer.startPause")
 
                 Button {
                     isRunning = false
@@ -546,6 +554,7 @@ struct TimerOverlayView: View {
                 }
                 .buttonStyle(.bordered)
                 .controlSize(.small)
+                .accessibilityIdentifier("timer.reset")
             }
         }
         .padding(12)
@@ -741,6 +750,9 @@ struct DraggableStudyWidget<Content: View>: View {
             .shadow(color: .black.opacity(0.12), radius: 4, y: 2)
             .padding(.bottom, 5)
             .contentShape(Rectangle())
+            .accessibilityElement(children: .ignore)
+            .accessibilityIdentifier("studyWidget.dragHandle")
+            .accessibilityLabel("Drag Study Widget")
             .gesture(
                 DragGesture(minimumDistance: 2, coordinateSpace: .global)
                     .updating($dragDelta) { value, state, _ in

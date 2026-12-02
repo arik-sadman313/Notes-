@@ -238,6 +238,7 @@ struct FloatingToolDock: View {
                 .padding(.horizontal, 6)
             }
             .fixedSize(horizontal: false, vertical: true)
+            .accessibilityIdentifier("dock.toolsScroll")
 
             Divider()
                 .frame(height: 28)
@@ -418,6 +419,7 @@ struct FloatingToolDock: View {
                 .foregroundStyle(.primary)
         }
         .help("Move Toolbar (Top / Bottom / Left / Right)")
+        .accessibilityIdentifier("dock.positionMenu")
     }
 
     private var insertMenuButton: some View {
@@ -457,6 +459,7 @@ struct FloatingToolDock: View {
                 .foregroundStyle(Color.accentColor)
         }
         .help("Insert Objects")
+        .accessibilityIdentifier("dock.insertMenu")
     }
 
     private var rulerButton: some View {
@@ -520,6 +523,7 @@ struct FloatingToolDock: View {
                 favoriteColors: $favoriteColors
             )
         }
+        .accessibilityIdentifier("dock.settingsButton")
     }
 }
 
@@ -560,6 +564,7 @@ private struct ToolSlotButton: View {
         }
         .buttonStyle(.plain)
         .help(slot.kind.displayName)
+        .accessibilityIdentifier("dock.tool.\(slot.kind.rawValue)")
     }
 }
 

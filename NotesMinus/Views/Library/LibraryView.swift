@@ -220,6 +220,7 @@ struct LibraryView: View {
                                                 activeSheet = .newNote
                                             }
                                             .buttonStyle(.borderedProminent)
+                                            .accessibilityIdentifier("library.createNotebook")
                                         }
                                     }
                                     .frame(maxWidth: .infinity, minHeight: 280)
@@ -811,6 +812,7 @@ private struct QuickActionTile: View {
             .shadow(color: .black.opacity(0.04), radius: 4, y: 2)
         }
         .buttonStyle(.plain)
+        .accessibilityIdentifier("library.quick.\(title)")
     }
 }
 

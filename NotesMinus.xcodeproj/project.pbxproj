@@ -35,7 +35,26 @@
 		A1B2C3D40000000000000101 /* ClipboardManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D40000000000000201 /* ClipboardManager.swift */; };
 		A1B2C3D40000000000000102 /* LassoOverlayView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D40000000000000202 /* LassoOverlayView.swift */; };
 		9A88A6BDDEA1FF4E776873BD /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = D16C382096965361ED874B9C /* Assets.xcassets */; };
+		T10000000000000000000001 /* NotesMinusTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = T10000000000000000000002 /* NotesMinusTests.swift */; };
+		U10000000000000000000001 /* NotesMinusUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = U10000000000000000000002 /* NotesMinusUITests.swift */; };
 /* End PBXBuildFile section */
+
+/* Begin PBXContainerItemProxy section */
+		T1000000000000000000000A /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 7EC8CB22F2CFD82E61CA79F7 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = D4BA13D361F2A58C0E6CE203;
+			remoteInfo = NotesMinus;
+		};
+		U1000000000000000000000A /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 7EC8CB22F2CFD82E61CA79F7 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = D4BA13D361F2A58C0E6CE203;
+			remoteInfo = NotesMinus;
+		};
+/* End PBXContainerItemProxy section */
 
 /* Begin PBXFileReference section */
 		C17838738804D44C2864FDCA /* NotesMinusApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "NotesMinusApp.swift"; path = "NotesMinus/NotesMinusApp.swift"; sourceTree = SOURCE_ROOT; };
@@ -69,10 +88,26 @@
 		D16C382096965361ED874B9C /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; name = "Assets.xcassets"; path = "NotesMinus/Assets.xcassets"; sourceTree = SOURCE_ROOT; };
 		849AC3C571DEA41C96275BEB /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; name = "Info.plist"; path = "NotesMinus/Info.plist"; sourceTree = SOURCE_ROOT; };
 		7E32E4A30C672923E10FE7D6 /* NotesMinus.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = "NotesMinus.app"; sourceTree = BUILT_PRODUCTS_DIR; };
+		T10000000000000000000002 /* NotesMinusTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "NotesMinusTests.swift"; path = "NotesMinusTests/NotesMinusTests.swift"; sourceTree = SOURCE_ROOT; };
+		T10000000000000000000003 /* NotesMinusTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = "NotesMinusTests.xctest"; sourceTree = BUILT_PRODUCTS_DIR; };
+		U10000000000000000000002 /* NotesMinusUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "NotesMinusUITests.swift"; path = "NotesMinusUITests/NotesMinusUITests.swift"; sourceTree = SOURCE_ROOT; };
+		U10000000000000000000003 /* NotesMinusUITests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = "NotesMinusUITests.xctest"; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
 		CA8003021206097066E984FF /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = ();
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		T10000000000000000000007 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = ();
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		U10000000000000000000007 /* Frameworks */ = {
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
 			files = ();
@@ -85,6 +120,8 @@
 			isa = PBXGroup;
 			children = (
 				54C61A810E2518DAF16725B2 /* NotesMinus */,
+				T10000000000000000000004 /* NotesMinusTests */,
+				U10000000000000000000004 /* NotesMinusUITests */,
 				5151B46607EBC8890D8DFCC2 /* Products */,
 			);
 			sourceTree = "<group>";
@@ -93,6 +130,8 @@
 			isa = PBXGroup;
 			children = (
 				7E32E4A30C672923E10FE7D6 /* NotesMinus.app */,
+				T10000000000000000000003 /* NotesMinusTests.xctest */,
+				U10000000000000000000003 /* NotesMinusUITests.xctest */,
 			);
 			name = "Products";
 			sourceTree = "<group>";
@@ -108,6 +147,22 @@
 				849AC3C571DEA41C96275BEB /* Info.plist */,
 			);
 			name = "NotesMinus";
+			sourceTree = "<group>";
+		};
+		T10000000000000000000004 /* NotesMinusTests */ = {
+			isa = PBXGroup;
+			children = (
+				T10000000000000000000002 /* NotesMinusTests.swift */,
+			);
+			name = "NotesMinusTests";
+			sourceTree = "<group>";
+		};
+		U10000000000000000000004 /* NotesMinusUITests */ = {
+			isa = PBXGroup;
+			children = (
+				U10000000000000000000002 /* NotesMinusUITests.swift */,
+			);
+			name = "NotesMinusUITests";
 			sourceTree = "<group>";
 		};
 		BF657CFE8769AAE6C0570C29 /* Models */ = {
@@ -200,6 +255,40 @@
 			productReference = 7E32E4A30C672923E10FE7D6 /* NotesMinus.app */;
 			productType = "com.apple.product-type.application";
 		};
+		T10000000000000000000005 /* NotesMinusTests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = T1000000000000000000000D /* Build configuration list for PBXNativeTarget "NotesMinusTests" */;
+			buildPhases = (
+				T10000000000000000000006 /* Sources */,
+				T10000000000000000000007 /* Frameworks */,
+				T10000000000000000000008 /* Resources */,
+			);
+			buildRules = ();
+			dependencies = (
+				T10000000000000000000009 /* PBXTargetDependency */,
+			);
+			name = NotesMinusTests;
+			productName = NotesMinusTests;
+			productReference = T10000000000000000000003 /* NotesMinusTests.xctest */;
+			productType = "com.apple.product-type.bundle.unit-test";
+		};
+		U10000000000000000000005 /* NotesMinusUITests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = U1000000000000000000000D /* Build configuration list for PBXNativeTarget "NotesMinusUITests" */;
+			buildPhases = (
+				U10000000000000000000006 /* Sources */,
+				U10000000000000000000007 /* Frameworks */,
+				U10000000000000000000008 /* Resources */,
+			);
+			buildRules = ();
+			dependencies = (
+				U10000000000000000000009 /* PBXTargetDependency */,
+			);
+			name = NotesMinusUITests;
+			productName = NotesMinusUITests;
+			productReference = U10000000000000000000003 /* NotesMinusUITests.xctest */;
+			productType = "com.apple.product-type.bundle.ui-testing";
+		};
 /* End PBXNativeTarget section */
 
 /* Begin PBXProject section */
@@ -209,6 +298,14 @@
 				BuildIndependentTargetsInParallel = 1;
 				LastSwiftUpdateCheck = 1500;
 				LastUpgradeCheck = 1500;
+				TargetAttributes = {
+					T10000000000000000000005 = {
+						TestTargetID = D4BA13D361F2A58C0E6CE203;
+					};
+					U10000000000000000000005 = {
+						TestTargetID = D4BA13D361F2A58C0E6CE203;
+					};
+				};
 			};
 			buildConfigurationList = 3D29D9F3A882C4202964FB56 /* Build configuration list for PBXProject "NotesMinus" */;
 			compatibilityVersion = "Xcode 14.0";
@@ -221,6 +318,8 @@
 			projectRoot = "";
 			targets = (
 				D4BA13D361F2A58C0E6CE203 /* NotesMinus */,
+				T10000000000000000000005 /* NotesMinusTests */,
+				U10000000000000000000005 /* NotesMinusUITests */,
 			);
 		};
 /* End PBXProject section */
@@ -232,6 +331,18 @@
 			files = (
 				9A88A6BDDEA1FF4E776873BD /* Assets.xcassets in Resources */,
 			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		T10000000000000000000008 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = ();
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		U10000000000000000000008 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = ();
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 /* End PBXResourcesBuildPhase section */
@@ -272,7 +383,36 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		T10000000000000000000006 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				T10000000000000000000001 /* NotesMinusTests.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		U10000000000000000000006 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				U10000000000000000000001 /* NotesMinusUITests.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXSourcesBuildPhase section */
+
+/* Begin PBXTargetDependency section */
+		T10000000000000000000009 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = D4BA13D361F2A58C0E6CE203 /* NotesMinus */;
+			targetProxy = T1000000000000000000000A /* PBXContainerItemProxy */;
+		};
+		U10000000000000000000009 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = D4BA13D361F2A58C0E6CE203 /* NotesMinus */;
+			targetProxy = U1000000000000000000000A /* PBXContainerItemProxy */;
+		};
+/* End PBXTargetDependency section */
 
 /* Begin XCBuildConfiguration section */
 		855D4B0C75ECD556474FD8F5 /* Debug */ = {
@@ -284,6 +424,7 @@
 				ENABLE_USER_SCRIPT_SANDBOXING = YES;
 				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
 				SDKROOT = iphoneos;
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
 				SWIFT_VERSION = 5.0;
 				DEBUG_INFORMATION_FORMAT = dwarf;
 				ENABLE_TESTABILITY = YES;
@@ -302,6 +443,7 @@
 				ENABLE_USER_SCRIPT_SANDBOXING = YES;
 				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
 				SDKROOT = iphoneos;
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
 				SWIFT_VERSION = 5.0;
 				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
 				ENABLE_NS_ASSERTIONS = NO;
@@ -315,14 +457,14 @@
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 12;
+				CURRENT_PROJECT_VERSION = 13;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = NotesMinus/Info.plist;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 2.5.2;
+				MARKETING_VERSION = 2.5.3;
 				PRODUCT_BUNDLE_IDENTIFIER = com.notesminus.app;
 				PRODUCT_NAME = NotesMinus;
 				TARGETED_DEVICE_FAMILY = "1,2";
@@ -335,17 +477,97 @@
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 12;
+				CURRENT_PROJECT_VERSION = 13;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = NotesMinus/Info.plist;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 2.5.2;
+				MARKETING_VERSION = 2.5.3;
 				PRODUCT_BUNDLE_IDENTIFIER = com.notesminus.app;
 				PRODUCT_NAME = NotesMinus;
 				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Release;
+		};
+		T1000000000000000000000B /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 13;
+				GENERATE_INFOPLIST_FILE = YES;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@loader_path/Frameworks",
+				);
+				MARKETING_VERSION = 2.5.3;
+				PRODUCT_BUNDLE_IDENTIFIER = com.notesminus.app.tests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				TARGETED_DEVICE_FAMILY = "1,2";
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/NotesMinus.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/NotesMinus";
+			};
+			name = Debug;
+		};
+		T1000000000000000000000C /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 13;
+				GENERATE_INFOPLIST_FILE = YES;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@loader_path/Frameworks",
+				);
+				MARKETING_VERSION = 2.5.3;
+				PRODUCT_BUNDLE_IDENTIFIER = com.notesminus.app.tests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				TARGETED_DEVICE_FAMILY = "1,2";
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/NotesMinus.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/NotesMinus";
+			};
+			name = Release;
+		};
+		U1000000000000000000000B /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 13;
+				GENERATE_INFOPLIST_FILE = YES;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@loader_path/Frameworks",
+				);
+				MARKETING_VERSION = 2.5.3;
+				PRODUCT_BUNDLE_IDENTIFIER = com.notesminus.app.uitests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				TARGETED_DEVICE_FAMILY = "1,2";
+				TEST_TARGET_NAME = NotesMinus;
+				USES_XCTRUNNER = YES;
+			};
+			name = Debug;
+		};
+		U1000000000000000000000C /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 13;
+				GENERATE_INFOPLIST_FILE = YES;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@loader_path/Frameworks",
+				);
+				MARKETING_VERSION = 2.5.3;
+				PRODUCT_BUNDLE_IDENTIFIER = com.notesminus.app.uitests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				TARGETED_DEVICE_FAMILY = "1,2";
+				TEST_TARGET_NAME = NotesMinus;
+				USES_XCTRUNNER = YES;
 			};
 			name = Release;
 		};
@@ -361,6 +583,18 @@
 		D28A2B497FA98060CD1B56AC /* Build configuration list for PBXNativeTarget "NotesMinus" */ = {
 			isa = XCConfigurationList;
 			buildConfigurations = (112DB64EE5DD2663C7F9CA6C /* Debug */, 1DD7FB0A527F4C0E67C68D57 /* Release */);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		T1000000000000000000000D /* Build configuration list for PBXNativeTarget "NotesMinusTests" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (T1000000000000000000000B /* Debug */, T1000000000000000000000C /* Release */);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		U1000000000000000000000D /* Build configuration list for PBXNativeTarget "NotesMinusUITests" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (U1000000000000000000000B /* Debug */, U1000000000000000000000C /* Release */);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;
 		};
