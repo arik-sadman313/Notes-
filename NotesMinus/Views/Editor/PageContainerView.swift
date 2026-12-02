@@ -2473,7 +2473,7 @@ final class PageContainerView: UIView, PKCanvasViewDelegate, UIGestureRecognizer
         for stroke in payload.customStrokes {
             var copy = stroke
             copy.id = UUID()
-            copy.points = stroke.points.map { StrokePoint(x: $0.x + dx, y: $0.y + dy, pressure: $0.pressure) }
+            copy.points = stroke.points.map { CodablePoint(x: $0.x + dx, y: $0.y + dy) }
             page.customStrokes.append(copy)
         }
         for box in payload.textBoxes {

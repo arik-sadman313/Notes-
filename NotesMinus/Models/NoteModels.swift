@@ -208,6 +208,10 @@ enum AppAccentTheme: String, Codable, CaseIterable, Identifiable {
 }
 
 struct AppPreferences: Codable, Equatable {
+    static let defaultFavoriteColors: [String] = [
+        "#1C1C1E", "#FFFFFF", "#007AFF", "#FF3B30", "#34C759", "#FF9500", "#AF52DE"
+    ]
+
     var defaultTemplate: PaperTemplate = .lined
     var defaultTheme: PaperTheme = .white
     var defaultOrientation: PageOrientation = .portrait
@@ -217,7 +221,7 @@ struct AppPreferences: Codable, Equatable {
     var showQuickColorBar: Bool = true
     var dockPosition: DockPosition = .bottom
     var accentTheme: AppAccentTheme = .blue
-    var favoriteColorHexes: [String] = ["#1C1C1E", "#FFFFFF", "#007AFF", "#FF3B30", "#34C759", "#FF9500", "#AF52DE"]
+    var favoriteColorHexes: [String] = AppPreferences.defaultFavoriteColors
 
     enum CodingKeys: String, CodingKey {
         case defaultTemplate, defaultTheme, defaultOrientation
