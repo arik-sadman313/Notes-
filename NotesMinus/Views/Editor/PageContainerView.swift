@@ -188,13 +188,23 @@ final class PassiveStrokeTrackerRecognizer: UIGestureRecognizer {
     var allowsFingerInput: Bool = true
     var isEraserMode: Bool = false
     var didHoldAtEnd: Bool = false
+    var onEraserBegin: (() -> Void)?
     var onEraserMove: ((CGPoint) -> Void)?
+    var onEraserEnd: ((Bool) -> Void)?
+
+    var isTrackingTouch: Bool {
+        trackedTouch != nil
+    }
 
     private var trackedTouch: UITouch?
     private var anchorPoint: CGPoint?
     private var lastMovedTimestamp: TimeInterval = 0
 
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
+        if let existing = trackedTouch, existing.phase != .ended, existing.phase != .cancelled {
+            return
+        }
+
         let all = event.allTouches ?? touches
         let pencilTouch = all.first(where: { $0.type == .pencil })
         let chosen: UITouch?
@@ -221,6 +231,7 @@ final class PassiveStrokeTrackerRecognizer: UIGestureRecognizer {
         lastMovedTimestamp = Date().timeIntervalSinceReferenceDate
         didHoldAtEnd = false
         if isEraserMode {
+            onEraserBegin?()
             onEraserMove?(loc)
         }
         state = .possible
@@ -235,6 +246,7 @@ final class PassiveStrokeTrackerRecognizer: UIGestureRecognizer {
             trackedTouch = nil
             trackedPoints.removeAll()
             didHoldAtEnd = false
+            if isEraserMode { onEraserEnd?(true) }
             state = .failed
             return
         }
@@ -262,26 +274,29 @@ final class PassiveStrokeTrackerRecognizer: UIGestureRecognizer {
     }
 
     override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent) {
-        if let touch = trackedTouch, touches.contains(touch) {
-            let loc = touch.location(in: view)
-            trackedPoints.append(loc)
-            if isEraserMode {
-                onEraserMove?(loc)
-            }
-            let dwell = Date().timeIntervalSinceReferenceDate - lastMovedTimestamp
-            didHoldAtEnd = (dwell >= 0.28)
+        guard let touch = trackedTouch, touches.contains(touch) else { return }
+        let loc = touch.location(in: view)
+        trackedPoints.append(loc)
+        if isEraserMode {
+            onEraserMove?(loc)
         }
+        let dwell = Date().timeIntervalSinceReferenceDate - lastMovedTimestamp
+        didHoldAtEnd = (dwell >= 0.28)
         trackedTouch = nil
+        if isEraserMode {
+            onEraserEnd?(false)
+        }
         state = .failed // Never block PKCanvasView's own touches
     }
 
     override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent) {
-        if let touch = trackedTouch, !touches.contains(touch) {
-            return
-        }
+        guard let touch = trackedTouch, touches.contains(touch) else { return }
         trackedTouch = nil
         trackedPoints.removeAll()
         didHoldAtEnd = false
+        if isEraserMode {
+            onEraserEnd?(true)
+        }
         state = .failed
     }
 }
@@ -371,16 +386,10 @@ final class CustomInkOverlayView: UIView, UIGestureRecognizerDelegate {
     }
 
     @discardableResult
-    func eraseVectorOrRevealer(near point: CGPoint, tolerance: CGFloat = 20) -> Bool {
+    func eraseCustomStroke(near point: CGPoint, tolerance: CGFloat = 20) -> Bool {
         var didErase = false
-        if let idx = customStrokeIndex(near: point, tolerance: tolerance) {
+        while let idx = customStrokeIndex(near: point, tolerance: tolerance) {
             customStrokes.remove(at: idx)
-            onCustomStrokesChanged?(customStrokes)
-            didErase = true
-        }
-        if let rIdx = revealerIndex(at: point) {
-            revealers.remove(at: rIdx)
-            onRevealersChanged?(revealers)
             didErase = true
         }
         if didErase {
@@ -698,23 +707,54 @@ final class CustomInkOverlayView: UIView, UIGestureRecognizerDelegate {
         for (idx, stroke) in customStrokes.enumerated().reversed() {
             let pts = stroke.points.map(\.cgPoint)
             guard pts.count >= 2 else { continue }
-            if stroke.shapeKind == .rectangle || stroke.shapeKind == .oval,
-               let first = pts.first, let last = pts.last {
+            let wavePad: CGFloat = (stroke.style == .wavyLine || stroke.style == .doubleWavyLine)
+                ? max(8, stroke.lineWidth * 2.4)
+                : ((stroke.style == .doubleLine || stroke.style == .tripleLine) ? max(6, stroke.lineWidth * 2.0) : 0)
+            let hitTol = tolerance + stroke.lineWidth * 0.6 + wavePad
+
+            if stroke.shapeKind == .rectangle, let first = pts.first, let last = pts.last {
                 let rect = CGRect(
                     x: min(first.x, last.x),
                     y: min(first.y, last.y),
                     width: abs(last.x - first.x),
                     height: abs(last.y - first.y)
                 )
-                let outer = rect.insetBy(dx: -tolerance, dy: -tolerance)
-                let inner = rect.insetBy(dx: tolerance, dy: tolerance)
-                if outer.contains(point) && (!inner.contains(point) || inner.isEmpty) {
+                let corners = [
+                    CGPoint(x: rect.minX, y: rect.minY),
+                    CGPoint(x: rect.maxX, y: rect.minY),
+                    CGPoint(x: rect.maxX, y: rect.maxY),
+                    CGPoint(x: rect.minX, y: rect.maxY),
+                    CGPoint(x: rect.minX, y: rect.minY)
+                ]
+                for i in 0..<4 where distanceFromPoint(point, toSegmentA: corners[i], b: corners[i + 1]) <= hitTol {
                     return idx
                 }
                 continue
             }
+
+            if stroke.shapeKind == .oval, let first = pts.first, let last = pts.last {
+                let rect = CGRect(
+                    x: min(first.x, last.x),
+                    y: min(first.y, last.y),
+                    width: abs(last.x - first.x),
+                    height: abs(last.y - first.y)
+                )
+                let steps = 24
+                let rx = rect.width * 0.5, ry = rect.height * 0.5
+                var prev = CGPoint(x: rect.midX + rx, y: rect.midY)
+                for s in 1...steps {
+                    let theta = (CGFloat(s) / CGFloat(steps)) * 2.0 * .pi
+                    let cur = CGPoint(x: rect.midX + cos(theta) * rx, y: rect.midY + sin(theta) * ry)
+                    if distanceFromPoint(point, toSegmentA: prev, b: cur) <= hitTol {
+                        return idx
+                    }
+                    prev = cur
+                }
+                continue
+            }
+
             for i in 0..<(pts.count - 1) {
-                if distanceFromPoint(point, toSegmentA: pts[i], b: pts[i + 1]) <= tolerance {
+                if distanceFromPoint(point, toSegmentA: pts[i], b: pts[i + 1]) <= hitTol {
                     return idx
                 }
             }
@@ -821,6 +861,13 @@ final class AnnotationStampView: UIView {
 
     var onDarkPaper: Bool = false {
         didSet { renderLayerView.onDarkPaper = onDarkPaper }
+    }
+
+    func syncLiveModel(_ updated: StampAnnotation) {
+        model = updated
+        renderLayerView.stamp = updated
+        frame = updated.frame
+        renderLayerView.setNeedsDisplay()
     }
 
     init(model: StampAnnotation) {
@@ -1341,6 +1388,12 @@ final class AnnotationTextBoxView: UIView, UITextViewDelegate {
         updateBackgroundAppearance()
     }
 
+    func syncLiveModel(_ updated: TextBoxAnnotation) {
+        model = updated
+        frame = updated.frame
+        applyStyling()
+    }
+
     private func updateBackgroundAppearance() {
         if let bgHex = model.backgroundHex, !bgHex.isEmpty {
             backgroundColor = UIColor(hex: bgHex).withAlphaComponent(0.94)
@@ -1568,6 +1621,9 @@ final class PageContainerView: UIView, PKCanvasViewDelegate, UIGestureRecognizer
     private var isRestoringSnapshot = false
     private var isApplyingAutoShape = false
     private var lastDrawingSnapshot = PKDrawing()
+    private var preEraserSnapshot: PageSnapshot?
+    private var didEraseCustomDuringSwipe = false
+    private var didErasePKDuringSwipe = false
 
     private var undoStack: [PageSnapshot] = []
     private var redoStack: [PageSnapshot] = []
@@ -1786,12 +1842,42 @@ final class PageContainerView: UIView, PKCanvasViewDelegate, UIGestureRecognizer
         lastDrawingSnapshot = initialDrawing
 
         strokeTracker.delegate = self
+        strokeTracker.onEraserBegin = { [weak self] in
+            guard let self else { return }
+            self.onDidBecomeActive?()
+            self.preEraserSnapshot = self.currentSnapshot()
+            self.didEraseCustomDuringSwipe = false
+            self.didErasePKDuringSwipe = false
+        }
         strokeTracker.onEraserMove = { [weak self] pt in
             guard let self else { return }
-            _ = self.customInkOverlay.eraseVectorOrRevealer(
-                near: pt,
-                tolerance: max(18, self.dockState.selectedSlot.width * 1.15)
-            )
+            let tol = max(18, self.dockState.selectedSlot.width * 1.15)
+            if self.customInkOverlay.eraseCustomStroke(near: pt, tolerance: tol) {
+                self.didEraseCustomDuringSwipe = true
+            }
+        }
+        strokeTracker.onEraserEnd = { [weak self] didCancel in
+            guard let self else { return }
+            let erasedCustom = self.didEraseCustomDuringSwipe
+            let erasedPK = self.didErasePKDuringSwipe
+            let preSnap = self.preEraserSnapshot
+            self.preEraserSnapshot = nil
+            self.didEraseCustomDuringSwipe = false
+            self.didErasePKDuringSwipe = false
+
+            if erasedCustom {
+                self.page.customStrokes = self.customInkOverlay.customStrokes
+                if let preSnap {
+                    self.pushUndoSnapshot(preSnap)
+                }
+                self.onAnnotationsChanged?(self.page)
+            }
+            if !didCancel,
+               (erasedCustom || erasedPK),
+               self.dockState.returnToPenAfterEraser,
+               self.dockState.selectedSlot.kind.isEraser {
+                self.onReturnToPenRequested?()
+            }
         }
         canvasView.addGestureRecognizer(strokeTracker)
         addSubview(canvasView)
@@ -1807,27 +1893,19 @@ final class PageContainerView: UIView, PKCanvasViewDelegate, UIGestureRecognizer
         customInkOverlay.onCustomStrokesChanged = { [weak self] updated in
             guard let self else { return }
             let previous = self.lastCommittedSnapshot
-            let wasErased = updated.count < previous.customStrokes.count
             self.page.customStrokes = updated
             self.pushUndoSnapshot(previous)
             self.onDidBecomeActive?()
             self.onAnnotationsChanged?(self.page)
-            if wasErased && self.dockState.returnToPenAfterEraser && self.dockState.selectedSlot.kind.isEraser {
-                self.onReturnToPenRequested?()
-            }
         }
 
         customInkOverlay.onRevealersChanged = { [weak self] updated in
             guard let self else { return }
             let previous = self.lastCommittedSnapshot
-            let wasErased = updated.count < previous.revealers.count
             self.page.revealers = updated
             self.pushUndoSnapshot(previous)
             self.onDidBecomeActive?()
             self.onAnnotationsChanged?(self.page)
-            if wasErased && self.dockState.returnToPenAfterEraser && self.dockState.selectedSlot.kind.isEraser {
-                self.onReturnToPenRequested?()
-            }
         }
 
         addSubview(customInkOverlay)
@@ -1951,9 +2029,9 @@ final class PageContainerView: UIView, PKCanvasViewDelegate, UIGestureRecognizer
         case .highlighter:
             return PKInkingTool(.marker, color: color, width: slot.width)
         case .vectorEraser:
-            return PKEraserTool(.vector)
+            return PKEraserTool(.vector, width: max(4, min(44, slot.width)))
         case .pixelEraser:
-            return PKEraserTool(.bitmap)
+            return PKEraserTool(.bitmap, width: max(4, min(44, slot.width)))
         case .lasso:
             return PKLassoTool()
         default:
@@ -2362,8 +2440,12 @@ final class PageContainerView: UIView, PKCanvasViewDelegate, UIGestureRecognizer
         pushUndoSnapshot(previous)
         onDrawingChanged?(canvasView.drawing)
 
-        if dockState.returnToPenAfterEraser && dockState.selectedSlot.kind.isEraser && currentCount < oldCount {
-            onReturnToPenRequested?()
+        if dockState.selectedSlot.kind.isEraser && currentCount < oldCount {
+            if strokeTracker.isTrackingTouch {
+                didErasePKDuringSwipe = true
+            } else if dockState.returnToPenAfterEraser {
+                onReturnToPenRequested?()
+            }
         }
     }
 
@@ -2399,10 +2481,31 @@ final class PageContainerView: UIView, PKCanvasViewDelegate, UIGestureRecognizer
         lastDrawingSnapshot = drawing
         isRestoringSnapshot = false
 
+        let countsMatch =
+            page.textBoxes.count == updatedPage.textBoxes.count &&
+            page.stamps.count == updatedPage.stamps.count &&
+            page.images.count == updatedPage.images.count
+
         page = updatedPage
         customInkOverlay.customStrokes = updatedPage.customStrokes
         customInkOverlay.revealers = updatedPage.revealers
-        rebuildAnnotations()
+
+        if countsMatch {
+            for item in updatedPage.textBoxes {
+                textBoxViews[item.id]?.syncLiveModel(item)
+            }
+            for item in updatedPage.stamps {
+                stampViews[item.id]?.syncLiveModel(item)
+            }
+            for item in updatedPage.images {
+                if let iv = imageViews[item.id] {
+                    iv.model = item
+                    iv.frame = item.frame
+                }
+            }
+        } else {
+            rebuildAnnotations()
+        }
     }
 
     func lassoDidCommitTransform(previousSnapshot: PageSnapshot) {
@@ -2520,6 +2623,13 @@ final class PageContainerView: UIView, PKCanvasViewDelegate, UIGestureRecognizer
             copy.x += dx
             copy.y += dy
             page.stamps.append(copy)
+        }
+        for img in payload.images {
+            var copy = img
+            copy.id = UUID()
+            copy.x += dx
+            copy.y += dy
+            page.images.append(copy)
         }
         for rev in payload.revealers {
             var copy = rev

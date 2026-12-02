@@ -89,20 +89,30 @@ final class LassoOverlayView: UIView {
     private var dashPhase: CGFloat = 0
     private var dashTimer: Timer?
 
-    private func handleRect(for corner: ScaleCorner) -> CGRect {
-        let pt: CGPoint
-        switch corner {
-        case .topLeft: pt = CGPoint(x: selectionBounds.minX, y: selectionBounds.minY)
-        case .topRight: pt = CGPoint(x: selectionBounds.maxX, y: selectionBounds.minY)
-        case .bottomLeft: pt = CGPoint(x: selectionBounds.minX, y: selectionBounds.maxY)
-        case .bottomRight: pt = CGPoint(x: selectionBounds.maxX, y: selectionBounds.maxY)
+    private func visibleScaleCorners() -> [ScaleCorner] {
+        if selectionBounds.width >= 92 && selectionBounds.height >= 92 {
+            return [.bottomRight, .topRight, .bottomLeft, .topLeft]
         }
-        return CGRect(x: pt.x - 16, y: pt.y - 16, width: 32, height: 32)
+        return [.bottomRight]
+    }
+
+    private func handleCenter(for corner: ScaleCorner) -> CGPoint {
+        let pad: CGFloat = 8
+        switch corner {
+        case .topLeft: return CGPoint(x: selectionBounds.minX - pad, y: selectionBounds.minY - pad)
+        case .topRight: return CGPoint(x: selectionBounds.maxX + pad, y: selectionBounds.minY - pad)
+        case .bottomLeft: return CGPoint(x: selectionBounds.minX - pad, y: selectionBounds.maxY + pad)
+        case .bottomRight: return CGPoint(x: selectionBounds.maxX + pad, y: selectionBounds.maxY + pad)
+        }
+    }
+
+    private func handleRect(for corner: ScaleCorner) -> CGRect {
+        let pt = handleCenter(for: corner)
+        return CGRect(x: pt.x - 18, y: pt.y - 18, width: 36, height: 36)
     }
 
     private func hitScaleCorner(at point: CGPoint) -> ScaleCorner? {
-        let corners: [ScaleCorner] = [.bottomRight, .topRight, .bottomLeft, .topLeft]
-        return corners.first { handleRect(for: $0).contains(point) }
+        visibleScaleCorners().first { handleRect(for: $0).contains(point) }
     }
 
     override init(frame: CGRect) {
@@ -167,13 +177,19 @@ final class LassoOverlayView: UIView {
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
         guard isActive else { return }
         if let existing = activeTouch, existing.phase != .ended, existing.phase != .cancelled {
+            if existing.type != .pencil, let pencil = (event?.allTouches ?? touches).first(where: { $0.type == .pencil }) {
+                activeTouch = pencil
+            }
             return
         }
-        guard let touch = touches.first else { return }
+        let all = event?.allTouches ?? touches
+        guard let touch = all.first(where: { $0.type == .pencil }) ?? touches.first else { return }
         activeTouch = touch
         let loc = touch.location(in: self)
 
         if hasSelection {
+            // Prioritize interior moving if clearly inside the box interior;
+            // outward resize knobs handle resizing cleanly without hijacking small boxes.
             if let corner = hitScaleCorner(at: loc), hasMovableItems {
                 activeScaleCorner = corner
                 beginTransformInteraction(mode: .scalingSelection, at: loc)
@@ -218,31 +234,28 @@ final class LassoOverlayView: UIView {
 
         case .scalingSelection:
             let anchor: CGPoint
-            let rawW: CGFloat
-            let rawH: CGFloat
+            let cornerPoint: CGPoint
             switch activeScaleCorner {
             case .bottomRight:
                 anchor = CGPoint(x: initialBounds.minX, y: initialBounds.minY)
-                rawW = loc.x - anchor.x
-                rawH = loc.y - anchor.y
+                cornerPoint = CGPoint(x: initialBounds.maxX, y: initialBounds.maxY)
             case .topRight:
                 anchor = CGPoint(x: initialBounds.minX, y: initialBounds.maxY)
-                rawW = loc.x - anchor.x
-                rawH = anchor.y - loc.y
+                cornerPoint = CGPoint(x: initialBounds.maxX, y: initialBounds.minY)
             case .bottomLeft:
                 anchor = CGPoint(x: initialBounds.maxX, y: initialBounds.minY)
-                rawW = anchor.x - loc.x
-                rawH = loc.y - anchor.y
+                cornerPoint = CGPoint(x: initialBounds.minX, y: initialBounds.maxY)
             case .topLeft:
                 anchor = CGPoint(x: initialBounds.maxX, y: initialBounds.maxY)
-                rawW = anchor.x - loc.x
-                rawH = anchor.y - loc.y
+                cornerPoint = CGPoint(x: initialBounds.minX, y: initialBounds.minY)
             }
-            let newW = max(28, rawW)
-            let newH = max(28, rawH)
-            let sx = newW / max(1, initialBounds.width)
-            let sy = newH / max(1, initialBounds.height)
-            let uniformScale = max(0.35, min(3.5, max(sx, sy)))
+            let vx = cornerPoint.x - anchor.x
+            let vy = cornerPoint.y - anchor.y
+            let normSq = max(1.0, vx * vx + vy * vy)
+            let curX = vx + (loc.x - dragStartPoint.x)
+            let curY = vy + (loc.y - dragStartPoint.y)
+            let projScale = (curX * vx + curY * vy) / normSq
+            let uniformScale = max(0.25, min(4.0, projScale))
             applyLiveScale(uniformScale, anchor: anchor)
 
         case .none:
@@ -547,19 +560,20 @@ final class LassoOverlayView: UIView {
         }
 
         var page = basePage
-        let widthFactor = sqrt(scale)
         for i in page.customStrokes.indices where selectedCustomIDs.contains(page.customStrokes[i].id) {
             page.customStrokes[i].points = page.customStrokes[i].points.map {
                 let p = $0.cgPoint.applying(scaleTransform)
                 return CodablePoint(p)
             }
-            page.customStrokes[i].lineWidth = max(1.0, min(22.0, page.customStrokes[i].lineWidth * widthFactor))
+            page.customStrokes[i].lineWidth = max(1.0, min(28.0, page.customStrokes[i].lineWidth * scale))
         }
         for i in page.textBoxes.indices where selectedTextIDs.contains(page.textBoxes[i].id) {
             page.textBoxes[i].frame = page.textBoxes[i].frame.applying(scaleTransform)
+            page.textBoxes[i].fontSize = max(10, min(72, round(page.textBoxes[i].fontSize * scale * 2) / 2))
         }
         for i in page.stamps.indices where selectedStampIDs.contains(page.stamps[i].id) {
             page.stamps[i].frame = page.stamps[i].frame.applying(scaleTransform)
+            page.stamps[i].lineWidth = max(1.0, min(8.0, page.stamps[i].lineWidth * scale))
         }
         for i in page.images.indices where selectedImageIDs.contains(page.images[i].id) {
             page.images[i].frame = page.images[i].frame.applying(scaleTransform)
@@ -613,6 +627,7 @@ final class LassoOverlayView: UIView {
         let copiedCustom = page.customStrokes.filter { selectedCustomIDs.contains($0.id) }
         let copiedText = page.textBoxes.filter { selectedTextIDs.contains($0.id) }
         let copiedStamps = page.stamps.filter { selectedStampIDs.contains($0.id) }
+        let copiedImages = page.images.filter { selectedImageIDs.contains($0.id) }
         let copiedRevealers = page.revealers.filter { selectedRevealerIDs.contains($0.id) }
 
         CanvasClipboard.shared.store(
@@ -620,6 +635,7 @@ final class LassoOverlayView: UIView {
             customStrokes: copiedCustom,
             textBoxes: copiedText,
             stamps: copiedStamps,
+            images: copiedImages,
             revealers: copiedRevealers,
             boundingRect: selectionBounds
         )
@@ -672,6 +688,15 @@ final class LassoOverlayView: UIView {
             newStampIDs.insert(dup.id)
         }
 
+        var newImageIDs: Set<UUID> = []
+        for img in page.images where selectedImageIDs.contains(img.id) {
+            var dup = img
+            dup.id = UUID()
+            dup.x += 24; dup.y += 24
+            page.images.append(dup)
+            newImageIDs.insert(dup.id)
+        }
+
         var newRevIDs: Set<UUID> = []
         for r in page.revealers where selectedRevealerIDs.contains(r.id) {
             var dup = r
@@ -685,7 +710,7 @@ final class LassoOverlayView: UIView {
         selectedCustomIDs = newCustomIDs
         selectedTextIDs = newTextIDs
         selectedStampIDs = newStampIDs
-        selectedImageIDs = []
+        selectedImageIDs = newImageIDs
         selectedRevealerIDs = newRevIDs
         selectionBounds = selectionBounds.offsetBy(dx: 24, dy: 24)
 
@@ -782,15 +807,36 @@ final class LassoOverlayView: UIView {
             }
 
             if hasMovableItems {
-                let corners: [ScaleCorner] = [.topLeft, .topRight, .bottomLeft, .bottomRight]
-                for corner in corners {
-                    let handle = handleRect(for: corner).insetBy(dx: 9, dy: 9)
-                    UIColor.white.setFill()
-                    cg.fillEllipse(in: handle)
-                    UIColor.systemBlue.setStroke()
-                    cg.setLineWidth(2.4)
-                    cg.setLineDash(phase: 0, lengths: [])
-                    cg.strokeEllipse(in: handle)
+                for corner in visibleScaleCorners() {
+                    let c = handleCenter(for: corner)
+                    let isPrimary = (corner == .bottomRight)
+                    let radius: CGFloat = isPrimary ? 9.5 : 6.5
+                    let knob = CGRect(x: c.x - radius, y: c.y - radius, width: radius * 2, height: radius * 2)
+                    UIColor.systemBlue.setFill()
+                    if isPrimary {
+                        cg.fillEllipse(in: knob)
+                        UIColor.white.setStroke()
+                        cg.setLineWidth(2.0)
+                        cg.setLineDash(phase: 0, lengths: [])
+                        cg.strokeEllipse(in: knob)
+                        // Subtle diagonal resize glyph inside primary knob
+                        let d: CGFloat = 3.5
+                        cg.beginPath()
+                        cg.move(to: CGPoint(x: c.x - d, y: c.y - d))
+                        cg.addLine(to: CGPoint(x: c.x + d, y: c.y + d))
+                        cg.move(to: CGPoint(x: c.x + d - 3.5, y: c.y + d))
+                        cg.addLine(to: CGPoint(x: c.x + d, y: c.y + d))
+                        cg.addLine(to: CGPoint(x: c.x + d, y: c.y + d - 3.5))
+                        cg.setLineWidth(1.6)
+                        cg.strokePath()
+                    } else {
+                        UIColor.white.setFill()
+                        cg.fillEllipse(in: knob)
+                        UIColor.systemBlue.setStroke()
+                        cg.setLineWidth(2.2)
+                        cg.setLineDash(phase: 0, lengths: [])
+                        cg.strokeEllipse(in: knob)
+                    }
                 }
             }
             cg.restoreGState()

@@ -28,7 +28,30 @@ final class AudioRecorderManager: NSObject, ObservableObject, AVAudioRecorderDel
 
     func startRecording(to url: URL) {
         stopPlayback()
+        errorMessage = nil
         let session = AVAudioSession.sharedInstance()
+        switch session.recordPermission {
+        case .granted:
+            beginRecording(to: url, session: session)
+        case .undetermined:
+            session.requestRecordPermission { [weak self] granted in
+                Task { @MainActor [weak self] in
+                    guard let self else { return }
+                    if granted {
+                        self.beginRecording(to: url, session: AVAudioSession.sharedInstance())
+                    } else {
+                        self.errorMessage = "Microphone permission is required to record voice notes."
+                    }
+                }
+            }
+        case .denied:
+            errorMessage = "Microphone access denied. Enable Microphone for Notes- in Settings."
+        @unknown default:
+            beginRecording(to: url, session: session)
+        }
+    }
+
+    private func beginRecording(to url: URL, session: AVAudioSession) {
         do {
             try session.setCategory(.playAndRecord, mode: .default, options: [.defaultToSpeaker, .allowBluetooth])
             try session.setActive(true)
@@ -41,7 +64,10 @@ final class AudioRecorderManager: NSObject, ObservableObject, AVAudioRecorderDel
             ]
             let rec = try AVAudioRecorder(url: url, settings: settings)
             rec.delegate = self
-            rec.record()
+            guard rec.prepareToRecord(), rec.record() else {
+                errorMessage = "Could not activate audio recorder."
+                return
+            }
             recorder = rec
             activeRecordingURL = url
             activeRecordingStart = Date()
@@ -61,6 +87,7 @@ final class AudioRecorderManager: NSObject, ObservableObject, AVAudioRecorderDel
         recorder = nil
         isRecording = false
         stopTimer()
+        try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
         if let url {
             onRecordingCompleted?(url, max(0.5, duration))
         }
@@ -86,6 +113,11 @@ final class AudioRecorderManager: NSObject, ObservableObject, AVAudioRecorderDel
     func startPlayback(recording: AudioRecordingItem, url: URL) {
         stopRecording()
         stopPlayback()
+        errorMessage = nil
+        guard FileManager.default.fileExists(atPath: url.path) else {
+            errorMessage = "Audio file could not be found."
+            return
+        }
         do {
             let session = AVAudioSession.sharedInstance()
             try session.setCategory(.playback, mode: .default)
@@ -152,6 +184,17 @@ final class AudioRecorderManager: NSObject, ObservableObject, AVAudioRecorderDel
             self.playingRecordingID = nil
             self.currentTime = 0
             self.stopTimer()
+        }
+    }
+
+    nonisolated func audioRecorderEncodeErrorDidOccur(_ recorder: AVAudioRecorder, error: Error?) {
+        Task { @MainActor in
+            self.isRecording = false
+            self.recorder = nil
+            self.activeRecordingURL = nil
+            self.currentTime = 0
+            self.stopTimer()
+            self.errorMessage = "Recording error: \(error?.localizedDescription ?? "Unknown error")"
         }
     }
 }

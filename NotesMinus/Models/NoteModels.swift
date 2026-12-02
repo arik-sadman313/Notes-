@@ -627,13 +627,21 @@ enum DockToolKind: String, Codable, CaseIterable, Identifiable {
         self == .vectorEraser || self == .pixelEraser
     }
 
-    var supportsColorAndWidth: Bool {
+    var supportsColor: Bool {
         switch self {
         case .vectorEraser, .pixelEraser, .lasso:
             return false
         default:
             return true
         }
+    }
+
+    var supportsWidth: Bool {
+        self != .lasso
+    }
+
+    var supportsColorAndWidth: Bool {
+        supportsColor
     }
 
     var customStrokeStyle: CustomStrokeStyle? {
@@ -715,7 +723,7 @@ struct ToolDockState: Codable, Equatable {
         slots: [DockToolSlot] = DockToolSlot.defaultSlots(),
         selectedSlotID: UUID? = nil,
         autoShapeEnabled: Bool = true,
-        returnToPenAfterEraser: Bool = true,
+        returnToPenAfterEraser: Bool = false,
         vanishDuration: Double = 2.0,
         useSystemToolPicker: Bool = false,
         hiddenTools: [DockToolKind] = [],
@@ -738,7 +746,7 @@ struct ToolDockState: Codable, Equatable {
         slots = try c.decodeIfPresent([DockToolSlot].self, forKey: .slots) ?? DockToolSlot.defaultSlots()
         selectedSlotID = try c.decodeIfPresent(UUID.self, forKey: .selectedSlotID) ?? (slots.first?.id ?? UUID())
         autoShapeEnabled = try c.decodeIfPresent(Bool.self, forKey: .autoShapeEnabled) ?? true
-        returnToPenAfterEraser = try c.decodeIfPresent(Bool.self, forKey: .returnToPenAfterEraser) ?? true
+        returnToPenAfterEraser = try c.decodeIfPresent(Bool.self, forKey: .returnToPenAfterEraser) ?? false
         vanishDuration = try c.decodeIfPresent(Double.self, forKey: .vanishDuration) ?? 2.0
         useSystemToolPicker = try c.decodeIfPresent(Bool.self, forKey: .useSystemToolPicker) ?? false
         hiddenTools = try c.decodeIfPresent([DockToolKind].self, forKey: .hiddenTools) ?? []

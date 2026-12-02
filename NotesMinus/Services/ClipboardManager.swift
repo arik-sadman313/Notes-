@@ -11,6 +11,7 @@ final class CanvasClipboard: ObservableObject {
         var customStrokes: [CustomStrokeAnnotation]
         var textBoxes: [TextBoxAnnotation]
         var stamps: [StampAnnotation]
+        var images: [ImageAnnotation]
         var revealers: [RevealerAnnotation]
         var boundingRect: CGRect
     }
@@ -25,6 +26,7 @@ final class CanvasClipboard: ObservableObject {
         customStrokes: [CustomStrokeAnnotation],
         textBoxes: [TextBoxAnnotation],
         stamps: [StampAnnotation],
+        images: [ImageAnnotation] = [],
         revealers: [RevealerAnnotation],
         boundingRect: CGRect
     ) {
@@ -32,6 +34,7 @@ final class CanvasClipboard: ObservableObject {
             || !customStrokes.isEmpty
             || !textBoxes.isEmpty
             || !stamps.isEmpty
+            || !images.isEmpty
             || !revealers.isEmpty else {
             return
         }
@@ -40,6 +43,7 @@ final class CanvasClipboard: ObservableObject {
             customStrokes: customStrokes,
             textBoxes: textBoxes,
             stamps: stamps,
+            images: images,
             revealers: revealers,
             boundingRect: boundingRect
         )

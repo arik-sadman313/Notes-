@@ -641,10 +641,17 @@ struct NoteEditorView: View {
         }
     }
 
+    private static let eraserMigrationKey = "NotesMinus.MigratedEraserDefault.250"
+
     private static func loadDockState() -> ToolDockState {
         guard let data = UserDefaults.standard.data(forKey: dockDefaultsKey),
-              let state = try? JSONDecoder().decode(ToolDockState.self, from: data) else {
+              var state = try? JSONDecoder().decode(ToolDockState.self, from: data) else {
             return ToolDockState()
+        }
+        if !UserDefaults.standard.bool(forKey: eraserMigrationKey) {
+            UserDefaults.standard.set(true, forKey: eraserMigrationKey)
+            state.returnToPenAfterEraser = false
+            saveDockState(state)
         }
         return state
     }
@@ -940,50 +947,63 @@ struct NoteEditorView: View {
     @ViewBuilder
     private var widgetsOverlayView: some View {
         if showingScratchpad || showingCalculator || showingTimer || showingAudioBar {
+            let timerOffset = CGSize(
+                width: showingAudioBar ? -294 : 0,
+                height: 0
+            )
+            let calculatorOffset = CGSize(
+                width: (!showingAudioBar && showingTimer) ? -256 : 0,
+                height: showingAudioBar ? 205 : 0
+            )
+            let scratchpadOffset = CGSize(
+                width: (showingCalculator && !showingAudioBar) || showingAudioBar || showingTimer
+                    ? (showingAudioBar && !showingTimer && !showingCalculator ? -294 : -262)
+                    : 0,
+                height: (showingCalculator && (showingAudioBar || showingTimer)) || (showingAudioBar && showingTimer && !showingCalculator)
+                    ? 235
+                    : 0
+            )
+
             VStack {
                 HStack {
                     Spacer()
-                    ScrollView(.vertical, showsIndicators: false) {
-                        VStack(alignment: .trailing, spacing: 10) {
-                            if showingAudioBar {
-                                DraggableStudyWidget {
-                                    AudioBarOverlayView(
-                                        noteID: noteID,
-                                        store: store,
-                                        audio: audioManager,
-                                        recordings: $recordings,
-                                        isPresented: $showingAudioBar
-                                    )
-                                }
+                    ZStack(alignment: .topTrailing) {
+                        if showingAudioBar {
+                            DraggableStudyWidget(initialOffset: .zero) {
+                                AudioBarOverlayView(
+                                    noteID: noteID,
+                                    store: store,
+                                    audio: audioManager,
+                                    recordings: $recordings,
+                                    isPresented: $showingAudioBar
+                                )
                             }
-                            if showingTimer {
-                                DraggableStudyWidget {
-                                    TimerOverlayView(isPresented: $showingTimer)
-                                }
+                        }
+                        if showingTimer {
+                            DraggableStudyWidget(initialOffset: timerOffset) {
+                                TimerOverlayView(isPresented: $showingTimer)
                             }
-                            if showingCalculator {
-                                DraggableStudyWidget {
-                                    CalculatorOverlayView(isPresented: $showingCalculator)
-                                }
+                        }
+                        if showingCalculator {
+                            DraggableStudyWidget(initialOffset: calculatorOffset) {
+                                CalculatorOverlayView(isPresented: $showingCalculator)
                             }
-                            if showingScratchpad {
-                                DraggableStudyWidget {
-                                    ScratchpadOverlayView(isPresented: $showingScratchpad) { sketchImage in
-                                        if let data = sketchImage.pngData(),
-                                           let filename = store.saveImageAsset(data, for: noteID) {
-                                            toolMode = .pan
-                                            commandProxy.insertImage(filename: filename, imageSize: sketchImage.size)
-                                        }
+                        }
+                        if showingScratchpad {
+                            DraggableStudyWidget(initialOffset: scratchpadOffset) {
+                                ScratchpadOverlayView(isPresented: $showingScratchpad) { sketchImage in
+                                    if let data = sketchImage.pngData(),
+                                       let filename = store.saveImageAsset(data, for: noteID) {
+                                        toolMode = .pan
+                                        commandProxy.insertImage(filename: filename, imageSize: sketchImage.size)
                                     }
                                 }
                             }
                         }
-                        .padding(.trailing, 14)
-                        .padding(.vertical, 8)
                     }
-                    .frame(maxHeight: 560)
+                    .padding(.trailing, 14)
+                    .padding(.top, 52)
                 }
-                .padding(.top, 44)
                 Spacer()
             }
         }

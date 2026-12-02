@@ -1,5 +1,7 @@
 import SwiftUI
 import PencilKit
+import UIKit
+import AudioToolbox
 
 // MARK: - 1. Floating Draft Scratchpad
 
@@ -10,35 +12,78 @@ struct ScratchpadOverlayView: View {
     @State private var canvasView = PKCanvasView()
     @State private var selectedHex: String = "#1C1C1E"
     @State private var isDarkPaper: Bool = false
+    @State private var isEraserActive: Bool = false
+    @State private var penWidth: CGFloat = 3.0
 
     private let colors = ["#1C1C1E", "#007AFF", "#FF3B30", "#34C759"]
+    private let widthSteps: [CGFloat] = [2.0, 3.5, 6.0]
 
     var body: some View {
         VStack(spacing: 8) {
-            HStack(spacing: 8) {
+            HStack(spacing: 6) {
                 Label("Scratchpad", systemImage: "scribble.variable")
                     .font(.caption.weight(.semibold))
+                    .lineLimit(1)
 
-                Spacer()
+                Spacer(minLength: 4)
 
-                HStack(spacing: 6) {
+                HStack(spacing: 5) {
                     ForEach(colors, id: \.self) { hex in
                         Button {
                             selectedHex = hex
+                            isEraserActive = false
                         } label: {
                             Circle()
                                 .fill(Color(UIColor(hex: hex)))
-                                .frame(width: 15, height: 15)
+                                .frame(width: 14, height: 14)
                                 .overlay(
                                     Circle().stroke(
-                                        selectedHex == hex ? Color.accentColor : Color.primary.opacity(0.35),
-                                        lineWidth: selectedHex == hex ? 2.2 : 1
+                                        (!isEraserActive && selectedHex == hex) ? Color.accentColor : Color.primary.opacity(0.35),
+                                        lineWidth: (!isEraserActive && selectedHex == hex) ? 2.2 : 1
                                     )
                                 )
                         }
                         .buttonStyle(.plain)
                     }
                 }
+
+                Button {
+                    isEraserActive.toggle()
+                } label: {
+                    Image(systemName: "eraser.line.dashed")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(isEraserActive ? Color.white : Color.primary)
+                        .padding(4)
+                        .background(
+                            RoundedRectangle(cornerRadius: 5)
+                                .fill(isEraserActive ? Color.accentColor : Color.clear)
+                        )
+                }
+                .buttonStyle(.plain)
+                .help("Toggle Scratchpad Eraser")
+
+                Button {
+                    let nextIdx = ((widthSteps.firstIndex(where: { abs($0 - penWidth) < 0.3 }) ?? 1) + 1) % widthSteps.count
+                    penWidth = widthSteps[nextIdx]
+                    isEraserActive = false
+                } label: {
+                    Circle()
+                        .fill(Color.primary)
+                        .frame(width: max(5, penWidth * 1.8), height: max(5, penWidth * 1.8))
+                        .frame(width: 16, height: 16)
+                }
+                .buttonStyle(.plain)
+                .help("Cycle Stroke Thickness")
+
+                Button {
+                    canvasView.undoManager?.undo()
+                } label: {
+                    Image(systemName: "arrow.uturn.backward")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                .buttonStyle(.plain)
+                .help("Undo")
 
                 Button {
                     isDarkPaper.toggle()
@@ -52,6 +97,7 @@ struct ScratchpadOverlayView: View {
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
+                .buttonStyle(.plain)
                 .help("Toggle Paper Light / Dark")
 
                 if let onInsertToPage {
@@ -66,6 +112,7 @@ struct ScratchpadOverlayView: View {
                             .font(.caption)
                             .foregroundStyle(.primary)
                     }
+                    .buttonStyle(.plain)
                     .help("Insert Sketch onto Page")
                 }
 
@@ -76,6 +123,8 @@ struct ScratchpadOverlayView: View {
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
+                .buttonStyle(.plain)
+                .help("Clear Scratchpad")
 
                 Button {
                     isPresented = false
@@ -83,6 +132,7 @@ struct ScratchpadOverlayView: View {
                     Image(systemName: "xmark.circle.fill")
                         .foregroundStyle(.secondary)
                 }
+                .buttonStyle(.plain)
             }
 
             ZStack {
@@ -90,7 +140,7 @@ struct ScratchpadOverlayView: View {
                     .fill(isDarkPaper ? Color(white: 0.14) : Color(red: 0.99, green: 0.985, blue: 0.96))
 
                 VStack(spacing: 22) {
-                    ForEach(0..<7, id: \.self) { _ in
+                    ForEach(0..<8, id: \.self) { _ in
                         Rectangle()
                             .fill((isDarkPaper ? Color.white : Color.blue).opacity(0.12))
                             .frame(height: 1)
@@ -102,15 +152,17 @@ struct ScratchpadOverlayView: View {
                 ScratchpadCanvasRepresentable(
                     canvasView: $canvasView,
                     inkColor: UIColor(hex: selectedHex),
+                    penWidth: penWidth,
+                    isEraser: isEraserActive,
                     isDarkPaper: isDarkPaper
                 )
             }
-            .frame(height: 190)
+            .frame(height: 210)
             .clipShape(RoundedRectangle(cornerRadius: 10))
             .overlay(RoundedRectangle(cornerRadius: 10).stroke(Color.primary.opacity(0.15)))
         }
         .padding(12)
-        .frame(width: 290)
+        .frame(width: 310)
         .background(.ultraThickMaterial, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(Color.primary.opacity(0.14), lineWidth: 1))
         .shadow(color: .black.opacity(0.22), radius: 14, y: 6)
@@ -120,21 +172,36 @@ struct ScratchpadOverlayView: View {
 private struct ScratchpadCanvasRepresentable: UIViewRepresentable {
     @Binding var canvasView: PKCanvasView
     let inkColor: UIColor
+    let penWidth: CGFloat
+    let isEraser: Bool
     let isDarkPaper: Bool
 
     func makeUIView(context: Context) -> PKCanvasView {
         canvasView.backgroundColor = .clear
         canvasView.isOpaque = false
+        canvasView.isScrollEnabled = false
+        canvasView.showsVerticalScrollIndicator = false
+        canvasView.showsHorizontalScrollIndicator = false
+        canvasView.alwaysBounceVertical = false
+        canvasView.alwaysBounceHorizontal = false
         canvasView.drawingPolicy = .anyInput
         canvasView.overrideUserInterfaceStyle = isDarkPaper ? .dark : .light
-        canvasView.tool = PKInkingTool(.pen, color: inkColor, width: 3.0)
+        canvasView.tool = currentTool()
         return canvasView
     }
 
     func updateUIView(_ uiView: PKCanvasView, context: Context) {
+        uiView.isScrollEnabled = false
         uiView.drawingPolicy = .anyInput
         uiView.overrideUserInterfaceStyle = isDarkPaper ? .dark : .light
-        uiView.tool = PKInkingTool(.pen, color: inkColor, width: 3.0)
+        uiView.tool = currentTool()
+    }
+
+    private func currentTool() -> PKTool {
+        if isEraser {
+            return PKEraserTool(.vector, width: max(12, penWidth * 4))
+        }
+        return PKInkingTool(.pen, color: inkColor, width: penWidth)
     }
 }
 
@@ -148,16 +215,22 @@ struct CalculatorOverlayView: View {
     @State private var pendingOp: String?
     @State private var resetNextInput = false
 
+    private let scientificRow: [String] = ["√", "x²", "π", "⌫"]
     private let rows: [[String]] = [
         ["C", "±", "%", "÷"],
         ["7", "8", "9", "×"],
         ["4", "5", "6", "−"],
         ["1", "2", "3", "+"],
-        ["0", ".", "√", "="]
+        ["0", "00", ".", "="]
     ]
 
+    private var expressionHint: String {
+        guard let lhs = storedValue, let op = pendingOp else { return "" }
+        return "\(formatNumber(lhs)) \(op)"
+    }
+
     var body: some View {
-        VStack(spacing: 8) {
+        VStack(spacing: 6) {
             HStack {
                 Label("Calculator", systemImage: "plus.forwardslash.minus")
                     .font(.caption.weight(.semibold))
@@ -168,19 +241,43 @@ struct CalculatorOverlayView: View {
                     Image(systemName: "xmark.circle.fill")
                         .foregroundStyle(.secondary)
                 }
+                .buttonStyle(.plain)
             }
 
-            HStack {
-                Spacer()
-                Text(display)
-                    .font(.system(size: 26, weight: .semibold, design: .rounded))
-                    .monospacedDigit()
+            VStack(alignment: .trailing, spacing: 2) {
+                Text(expressionHint.isEmpty ? " " : expressionHint)
+                    .font(.caption2.monospacedDigit())
+                    .foregroundStyle(.secondary)
                     .lineLimit(1)
-                    .minimumScaleFactor(0.5)
+
+                HStack {
+                    Spacer()
+                    Text(display)
+                        .font(.system(size: 26, weight: .semibold, design: .rounded))
+                        .monospacedDigit()
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.45)
+                }
             }
             .padding(.horizontal, 10)
-            .padding(.vertical, 8)
-            .background(Color(.systemBackground), in: RoundedRectangle(cornerRadius: 10))
+            .padding(.vertical, 6)
+            .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 10))
+            .overlay(RoundedRectangle(cornerRadius: 10).stroke(Color.primary.opacity(0.1), lineWidth: 1))
+
+            HStack(spacing: 6) {
+                ForEach(scientificRow, id: \.self) { key in
+                    Button {
+                        handleKey(key)
+                    } label: {
+                        Text(key)
+                            .font(.system(size: 13, weight: .semibold))
+                            .frame(maxWidth: .infinity, minHeight: 28)
+                            .background(Color(.tertiarySystemFill), in: RoundedRectangle(cornerRadius: 7))
+                            .foregroundStyle(key == "⌫" ? Color.orange : Color.primary)
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
 
             ForEach(rows, id: \.self) { row in
                 HStack(spacing: 6) {
@@ -190,7 +287,7 @@ struct CalculatorOverlayView: View {
                         } label: {
                             Text(key)
                                 .font(.system(size: 16, weight: .semibold))
-                                .frame(maxWidth: .infinity, minHeight: 34)
+                                .frame(maxWidth: .infinity, minHeight: 33)
                                 .background(buttonColor(for: key), in: RoundedRectangle(cornerRadius: 8))
                                 .foregroundStyle(isOperator(key) ? Color.white : Color.primary)
                         }
@@ -200,9 +297,9 @@ struct CalculatorOverlayView: View {
             }
         }
         .padding(12)
-        .frame(width: 240)
+        .frame(width: 248)
         .background(.ultraThickMaterial, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(Color.primary.opacity(0.1), lineWidth: 1))
+        .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(Color.primary.opacity(0.14), lineWidth: 1))
         .shadow(color: .black.opacity(0.2), radius: 14, y: 6)
     }
 
@@ -213,7 +310,7 @@ struct CalculatorOverlayView: View {
     private func buttonColor(for key: String) -> Color {
         if key == "=" { return .accentColor }
         if isOperator(key) { return .orange }
-        if ["C", "±", "%", "√"].contains(key) { return Color(.tertiarySystemFill) }
+        if ["C", "±", "%"].contains(key) { return Color(.tertiarySystemFill) }
         return Color(.secondarySystemBackground)
     }
 
@@ -224,39 +321,66 @@ struct CalculatorOverlayView: View {
             storedValue = nil
             pendingOp = nil
             resetNextInput = false
+        case "⌫":
+            if display == "Error" || resetNextInput {
+                display = "0"
+                resetNextInput = false
+            } else if display.count <= 1 || (display.count == 2 && display.hasPrefix("-")) {
+                display = "0"
+            } else {
+                display.removeLast()
+            }
         case "±":
             if let val = Double(display) {
                 display = formatNumber(-val)
             }
         case "√":
-            if let val = Double(display), val >= 0 {
-                display = formatNumber(sqrt(val))
+            if let val = Double(display) {
+                display = val >= 0 ? formatNumber(sqrt(val)) : "Error"
                 resetNextInput = true
             }
+        case "x²":
+            if let val = Double(display) {
+                display = formatNumber(val * val)
+                resetNextInput = true
+            }
+        case "π":
+            display = formatNumber(Double.pi)
+            resetNextInput = true
         case "%":
             if let val = Double(display) {
                 display = formatNumber(val / 100.0)
                 resetNextInput = true
             }
         case "+", "−", "×", "÷":
-            if let current = Double(display) {
+            if pendingOp != nil && !resetNextInput {
+                computeResult()
+            } else if let current = Double(display) {
                 storedValue = current
-                pendingOp = key
-                resetNextInput = true
             }
+            pendingOp = key
+            resetNextInput = true
         case "=":
             computeResult()
             pendingOp = nil
+            storedValue = nil
             resetNextInput = true
         case ".":
-            if resetNextInput {
+            if resetNextInput || display == "Error" {
                 display = "0."
                 resetNextInput = false
             } else if !display.contains(".") {
                 display += "."
             }
+        case "00":
+            if resetNextInput || display == "0" || display == "Error" {
+                display = "0"
+                resetNextInput = false
+            } else {
+                display += "00"
+            }
         default:
-            if resetNextInput || display == "0" {
+            if resetNextInput || display == "0" || display == "Error" {
                 display = key
                 resetNextInput = false
             } else {
@@ -272,19 +396,19 @@ struct CalculatorOverlayView: View {
         case "+": res = lhs + rhs
         case "−": res = lhs - rhs
         case "×": res = lhs * rhs
-        case "÷": res = rhs == 0 ? 0 : lhs / rhs
+        case "÷": res = rhs == 0 ? Double.nan : lhs / rhs
         default: res = rhs
         }
-        storedValue = res
+        storedValue = res.isNaN || res.isInfinite ? nil : res
         display = formatNumber(res)
     }
 
     private func formatNumber(_ value: Double) -> String {
         if value.isNaN || value.isInfinite { return "Error" }
-        if abs(value.rounded() - value) < 1e-9 {
-            return String(Int(value.rounded()))
+        if abs(value) < 1e14 && abs(value.rounded() - value) < 1e-9 {
+            return String(Int64(value.rounded()))
         }
-        return String(format: "%.6g", value)
+        return String(format: "%.7g", value)
     }
 }
 
@@ -298,11 +422,17 @@ struct TimerOverlayView: View {
     @State private var remainingSeconds = 25 * 60
     @State private var elapsedSeconds = 0
     @State private var isRunning = false
+    @State private var didComplete = false
 
     private let ticker = Timer.publish(every: 1, on: .main, in: .common).autoconnect()
 
+    private var countdownProgress: Double {
+        let total = max(1, presetMinutes * 60)
+        return max(0, min(1, Double(remainingSeconds) / Double(total)))
+    }
+
     var body: some View {
-        VStack(spacing: 10) {
+        VStack(spacing: 9) {
             HStack {
                 Label("Study Timer", systemImage: "timer")
                     .font(.caption.weight(.semibold))
@@ -313,6 +443,7 @@ struct TimerOverlayView: View {
                     Image(systemName: "xmark.circle.fill")
                         .foregroundStyle(.secondary)
                 }
+                .buttonStyle(.plain)
             }
 
             Picker("Mode", selection: $isCountdown) {
@@ -320,33 +451,54 @@ struct TimerOverlayView: View {
                 Text("Stopwatch").tag(false)
             }
             .pickerStyle(.segmented)
+            .onChange(of: isCountdown) { _, _ in
+                isRunning = false
+                didComplete = false
+            }
 
-            Text(formattedTime)
-                .font(.system(size: 32, weight: .bold, design: .rounded))
-                .monospacedDigit()
-                .foregroundStyle(isCountdown && remainingSeconds == 0 ? .red : .primary)
+            VStack(spacing: 4) {
+                Text(formattedTime)
+                    .font(.system(size: 32, weight: .bold, design: .rounded))
+                    .monospacedDigit()
+                    .foregroundStyle(didComplete || (isCountdown && remainingSeconds == 0) ? .red : .primary)
+
+                if didComplete {
+                    Text("Session Complete!")
+                        .font(.caption2.weight(.bold))
+                        .foregroundStyle(.red)
+                } else if isCountdown {
+                    ProgressView(value: countdownProgress)
+                        .tint(remainingSeconds < 60 ? .orange : .accentColor)
+                }
+            }
 
             if isCountdown {
-                HStack(spacing: 6) {
-                    ForEach([5, 15, 25, 45], id: \.self) { mins in
+                HStack(spacing: 5) {
+                    ForEach([1, 5, 15, 25, 45], id: \.self) { mins in
                         Button("\(mins)m") {
                             isRunning = false
+                            didComplete = false
                             presetMinutes = mins
                             remainingSeconds = mins * 60
                         }
                         .font(.caption2.weight(.semibold))
-                        .padding(.horizontal, 8)
+                        .padding(.horizontal, 7)
                         .padding(.vertical, 4)
                         .background(
-                            presetMinutes == mins ? Color.accentColor.opacity(0.2) : Color(.secondarySystemBackground),
+                            presetMinutes == mins ? Color.accentColor.opacity(0.22) : Color(.secondarySystemBackground),
                             in: Capsule()
                         )
+                        .buttonStyle(.plain)
                     }
                 }
             }
 
             HStack(spacing: 10) {
                 Button {
+                    if isCountdown && remainingSeconds <= 0 {
+                        remainingSeconds = presetMinutes * 60
+                    }
+                    didComplete = false
                     isRunning.toggle()
                 } label: {
                     Label(isRunning ? "Pause" : "Start", systemImage: isRunning ? "pause.fill" : "play.fill")
@@ -358,6 +510,7 @@ struct TimerOverlayView: View {
 
                 Button {
                     isRunning = false
+                    didComplete = false
                     if isCountdown {
                         remainingSeconds = presetMinutes * 60
                     } else {
@@ -371,17 +524,21 @@ struct TimerOverlayView: View {
             }
         }
         .padding(12)
-        .frame(width: 235)
+        .frame(width: 244)
         .background(.ultraThickMaterial, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(Color.primary.opacity(0.1), lineWidth: 1))
+        .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(Color.primary.opacity(0.14), lineWidth: 1))
         .shadow(color: .black.opacity(0.2), radius: 14, y: 6)
         .onReceive(ticker) { _ in
             guard isRunning else { return }
             if isCountdown {
-                if remainingSeconds > 0 {
+                if remainingSeconds > 1 {
                     remainingSeconds -= 1
                 } else {
+                    remainingSeconds = 0
                     isRunning = false
+                    didComplete = true
+                    UINotificationFeedbackGenerator().notificationOccurred(.success)
+                    AudioServicesPlaySystemSound(1005)
                 }
             } else {
                 elapsedSeconds += 1
@@ -481,9 +638,11 @@ struct AudioBarOverlayView: View {
                                     Text(item.title)
                                         .font(.caption.weight(.medium))
                                         .lineLimit(1)
-                                    Text(formatDuration(item.duration))
+                                    Text(audio.playingRecordingID == item.id
+                                         ? "\(formatDuration(audio.currentTime)) / \(formatDuration(item.duration))"
+                                         : formatDuration(item.duration))
                                         .font(.caption2.monospacedDigit())
-                                        .foregroundStyle(.secondary)
+                                        .foregroundStyle(audio.playingRecordingID == item.id ? Color.accentColor : Color.secondary)
                                 }
 
                                 Spacer()
@@ -523,23 +682,42 @@ struct AudioBarOverlayView: View {
 }
 
 struct DraggableStudyWidget<Content: View>: View {
+    let initialOffset: CGSize
     @ViewBuilder let content: () -> Content
 
-    @State private var offset: CGSize = .zero
+    @State private var offset: CGSize
     @GestureState private var dragDelta: CGSize = .zero
+
+    init(initialOffset: CGSize = .zero, @ViewBuilder content: @escaping () -> Content) {
+        self.initialOffset = initialOffset
+        self.content = content
+        _offset = State(initialValue: initialOffset)
+    }
 
     var body: some View {
         VStack(spacing: 0) {
-            ZStack {
-                Color.clear
-                    .frame(height: 18)
-                    .contentShape(Rectangle())
+            HStack(spacing: 6) {
+                Image(systemName: "line.3.horizontal")
+                    .font(.caption2.weight(.bold))
+                    .foregroundStyle(.secondary)
                 Capsule()
-                    .fill(Color.secondary.opacity(0.45))
-                    .frame(width: 42, height: 4)
+                    .fill(Color.secondary.opacity(0.55))
+                    .frame(width: 44, height: 5)
+                Image(systemName: "arrow.up.and.down.and.arrow.left.and.right")
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundStyle(.secondary.opacity(0.8))
             }
+            .frame(width: 136, height: 28)
+            .background(
+                Capsule()
+                    .fill(.ultraThickMaterial)
+                    .overlay(Capsule().stroke(Color.primary.opacity(0.16), lineWidth: 1))
+            )
+            .shadow(color: .black.opacity(0.12), radius: 4, y: 2)
+            .padding(.bottom, 5)
+            .contentShape(Rectangle())
             .gesture(
-                DragGesture()
+                DragGesture(minimumDistance: 2, coordinateSpace: .global)
                     .updating($dragDelta) { value, state, _ in
                         state = value.translation
                     }
@@ -550,7 +728,7 @@ struct DraggableStudyWidget<Content: View>: View {
             )
             .onTapGesture(count: 2) {
                 withAnimation(.spring(response: 0.25)) {
-                    offset = .zero
+                    offset = initialOffset
                 }
             }
 
