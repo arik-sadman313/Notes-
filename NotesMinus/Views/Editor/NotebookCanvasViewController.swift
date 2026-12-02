@@ -18,7 +18,10 @@ struct NotebookCanvasView: UIViewControllerRepresentable {
     @Binding var scrollToPageIndex: Int?
     var zoomPercent: Binding<Int>? = nil
     var selectedAnnotation: Binding<SelectedAnnotationInfo?>? = nil
+    var selectedLasso: Binding<LassoSelectionInfo?>? = nil
     var scrollDirection: ScrollDirectionMode = .vertical
+    var dockPosition: DockPosition = .bottom
+    var isZoomLocked: Bool = false
     var isBottomDockVisible: Bool = true
     let store: LibraryStore
     let commandProxy: CanvasCommandProxy
@@ -35,6 +38,8 @@ struct NotebookCanvasView: UIViewControllerRepresentable {
             store: store,
             dockState: dockState,
             scrollDirection: scrollDirection,
+            dockPosition: dockPosition,
+            isZoomLocked: isZoomLocked,
             isBottomDockVisible: isBottomDockVisible
         )
         controller.delegate = context.coordinator
@@ -53,6 +58,8 @@ struct NotebookCanvasView: UIViewControllerRepresentable {
             isToolPickerVisible: isToolPickerVisible,
             isRulerActive: isRulerActive,
             scrollDirection: scrollDirection,
+            dockPosition: dockPosition,
+            isZoomLocked: isZoomLocked,
             isBottomDockVisible: isBottomDockVisible
         )
         if let target = scrollToPageIndex {
@@ -100,6 +107,12 @@ struct NotebookCanvasView: UIViewControllerRepresentable {
         func canvasController(_ controller: NotebookCanvasViewController, didSelectAnnotation info: SelectedAnnotationInfo?) {
             DispatchQueue.main.async {
                 self.parent.selectedAnnotation?.wrappedValue = info
+            }
+        }
+
+        func canvasController(_ controller: NotebookCanvasViewController, didSelectLasso info: LassoSelectionInfo?) {
+            DispatchQueue.main.async {
+                self.parent.selectedLasso?.wrappedValue = info
             }
         }
 
@@ -196,6 +209,38 @@ final class CanvasCommandProxy: ObservableObject {
     func clearSelection() {
         controller?.clearAnnotationSelection()
     }
+
+    func recolorLasso(hex: String) {
+        controller?.recolorLassoSelection(hex: hex)
+    }
+
+    func copyLasso() {
+        controller?.copyLassoSelection()
+    }
+
+    func cutLasso() {
+        controller?.cutLassoSelection()
+    }
+
+    func duplicateLasso() {
+        controller?.duplicateLassoSelection()
+    }
+
+    func deleteLasso() {
+        controller?.deleteLassoSelection()
+    }
+
+    func captureLassoImage() -> UIImage? {
+        controller?.captureLassoSelectionImage()
+    }
+
+    func clearLasso() {
+        controller?.clearLassoSelection()
+    }
+
+    func pasteClipboard() {
+        controller?.pasteFromClipboardOnActivePage()
+    }
 }
 
 @MainActor
@@ -205,6 +250,7 @@ protocol NotebookCanvasViewControllerDelegate: AnyObject {
     func canvasController(_ controller: NotebookCanvasViewController, didUpdateUndoState canUndo: Bool, canRedo: Bool)
     func canvasController(_ controller: NotebookCanvasViewController, didChangeZoomPercent percent: Int)
     func canvasController(_ controller: NotebookCanvasViewController, didSelectAnnotation info: SelectedAnnotationInfo?)
+    func canvasController(_ controller: NotebookCanvasViewController, didSelectLasso info: LassoSelectionInfo?)
     func canvasControllerDidFinishPlacingTextBox(_ controller: NotebookCanvasViewController)
     func canvasControllerDidRequestReturnToPen(_ controller: NotebookCanvasViewController)
     func canvasControllerDidToggleEraserByPencilDoubleTap(_ controller: NotebookCanvasViewController)
@@ -216,7 +262,7 @@ final class CanvasScrollView: UIScrollView {
     override func touchesShouldCancel(in view: UIView) -> Bool {
         var cursor: UIView? = view
         while let v = cursor, v !== self {
-            if v is UIControl || v is AnnotationStampView || v is AnnotationImageView || v is AnnotationTextBoxView {
+            if v is UIControl || v is AnnotationStampView || v is AnnotationImageView || v is AnnotationTextBoxView || v is LassoOverlayView {
                 return false
             }
             cursor = v.superview
@@ -230,6 +276,12 @@ final class CanvasScrollView: UIScrollView {
             if let hit = hitTest(loc, with: nil) {
                 var cursor: UIView? = hit
                 while let v = cursor, v !== self {
+                    if let lasso = v as? LassoOverlayView {
+                        let pt = gestureRecognizer.location(in: lasso)
+                        if lasso.shouldYieldScrollPan(at: pt) {
+                            return false
+                        }
+                    }
                     if v is AnnotationStampView || v is AnnotationImageView || v is AnnotationTextBoxView || v is UIControl {
                         return false
                     }
@@ -263,6 +315,8 @@ final class NotebookCanvasViewController: UIViewController, UIScrollViewDelegate
     private var isToolPickerVisible: Bool = true
     private var isRulerActive: Bool = false
     private var scrollDirection: ScrollDirectionMode = .vertical
+    private var dockPosition: DockPosition = .bottom
+    private var isZoomLocked: Bool = false
     private var isBottomDockVisible: Bool = true
     private var activePageIndex: Int = 0
     private var hasAppliedInitialZoom = false
@@ -279,6 +333,8 @@ final class NotebookCanvasViewController: UIViewController, UIScrollViewDelegate
 
     private var pagesObserver: NSObjectProtocol?
     private var drawingObserver: NSObjectProtocol?
+    private var resignObserver: NSObjectProtocol?
+    private var bgObserver: NSObjectProtocol?
 
     private let pageSpacing: CGFloat = 24
     private let horizontalPadding: CGFloat = 20
@@ -290,6 +346,8 @@ final class NotebookCanvasViewController: UIViewController, UIScrollViewDelegate
         store: LibraryStore,
         dockState: ToolDockState,
         scrollDirection: ScrollDirectionMode,
+        dockPosition: DockPosition = .bottom,
+        isZoomLocked: Bool = false,
         isBottomDockVisible: Bool
     ) {
         self.noteID = noteID
@@ -297,6 +355,8 @@ final class NotebookCanvasViewController: UIViewController, UIScrollViewDelegate
         self.store = store
         self.dockState = dockState
         self.scrollDirection = scrollDirection
+        self.dockPosition = dockPosition
+        self.isZoomLocked = isZoomLocked
         self.isBottomDockVisible = isBottomDockVisible
         super.init(nibName: nil, bundle: nil)
     }
@@ -308,6 +368,8 @@ final class NotebookCanvasViewController: UIViewController, UIScrollViewDelegate
     deinit {
         if let pagesObserver { NotificationCenter.default.removeObserver(pagesObserver) }
         if let drawingObserver { NotificationCenter.default.removeObserver(drawingObserver) }
+        if let resignObserver { NotificationCenter.default.removeObserver(resignObserver) }
+        if let bgObserver { NotificationCenter.default.removeObserver(bgObserver) }
     }
 
     override func viewDidLoad() {
@@ -404,6 +466,26 @@ final class NotebookCanvasViewController: UIViewController, UIScrollViewDelegate
                 mounted.reloadDrawingFromDisk()
             }
         }
+
+        resignObserver = NotificationCenter.default.addObserver(
+            forName: UIApplication.willResignActiveNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated {
+                self?.flushAllPendingDrawings()
+            }
+        }
+
+        bgObserver = NotificationCenter.default.addObserver(
+            forName: UIApplication.didEnterBackgroundNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated {
+                self?.flushAllPendingDrawings()
+            }
+        }
     }
 
     // MARK: - Tool Picker
@@ -424,11 +506,14 @@ final class NotebookCanvasViewController: UIViewController, UIScrollViewDelegate
         isToolPickerVisible: Bool,
         isRulerActive: Bool,
         scrollDirection: ScrollDirectionMode,
+        dockPosition: DockPosition = .bottom,
+        isZoomLocked: Bool = false,
         isBottomDockVisible: Bool
     ) {
         let directionChanged = self.scrollDirection != scrollDirection
         let pagesChanged = self.pages != pages
-        let dockVisibilityChanged = self.isBottomDockVisible != isBottomDockVisible
+        let dockVisibilityChanged = (self.isBottomDockVisible != isBottomDockVisible) || (self.dockPosition != dockPosition)
+        let zoomLockChanged = self.isZoomLocked != isZoomLocked
         let needPickerInit = dockState.useSystemToolPicker && toolPicker == nil
 
         self.toolMode = toolMode
@@ -437,7 +522,13 @@ final class NotebookCanvasViewController: UIViewController, UIScrollViewDelegate
         self.isToolPickerVisible = isToolPickerVisible
         self.isRulerActive = isRulerActive
         self.scrollDirection = scrollDirection
+        self.dockPosition = dockPosition
+        self.isZoomLocked = isZoomLocked
         self.isBottomDockVisible = isBottomDockVisible
+
+        if zoomLockChanged {
+            applyZoomLockState()
+        }
 
         if needPickerInit {
             setupToolPickerIfNeeded()
@@ -455,6 +546,18 @@ final class NotebookCanvasViewController: UIViewController, UIScrollViewDelegate
 
         applyToolStateToMountedPages()
         notifyUndoState()
+    }
+
+    private func applyZoomLockState() {
+        scrollView.pinchGestureRecognizer?.isEnabled = !isZoomLocked
+        if isZoomLocked {
+            let z = scrollView.zoomScale
+            scrollView.minimumZoomScale = z
+            scrollView.maximumZoomScale = z
+        } else {
+            scrollView.minimumZoomScale = 0.35
+            scrollView.maximumZoomScale = 4.0
+        }
     }
 
     // MARK: - Virtualized Layout & Page Mounting
@@ -600,6 +703,11 @@ final class NotebookCanvasViewController: UIViewController, UIScrollViewDelegate
             self.delegate?.canvasController(self, didSelectAnnotation: info)
         }
 
+        container.onLassoSelectionChanged = { [weak self] info in
+            guard let self else { return }
+            self.delegate?.canvasController(self, didSelectLasso: info)
+        }
+
         container.onTextBoxPlaced = { [weak self] in
             guard let self else { return }
             self.delegate?.canvasControllerDidFinishPlacingTextBox(self)
@@ -624,11 +732,11 @@ final class NotebookCanvasViewController: UIViewController, UIScrollViewDelegate
     private func configureToolState(for container: PageContainerView) {
         let isDrawing = (toolMode == .draw)
         let shouldShowSystemPicker = isDrawing && isToolPickerVisible && dockState.useSystemToolPicker
-        container.canvasView.isUserInteractionEnabled = isDrawing
         container.isDrawModeActive = isDrawing
         container.isTextBoxCreationMode = (toolMode == .text)
         container.setAllowsFingerDrawing(allowsFingerDrawing)
         container.applyToolDockState(dockState)
+        container.canvasView.isUserInteractionEnabled = isDrawing && (dockState.selectedSlot.kind != .lasso)
         container.setRulerActive(isRulerActive)
 
         if let toolPicker {
@@ -768,6 +876,43 @@ final class NotebookCanvasViewController: UIViewController, UIScrollViewDelegate
         mountedPages.values.forEach { $0.clearSelection() }
     }
 
+    private var activeLassoContainer: PageContainerView? {
+        mountedPages.values.first(where: { $0.lassoOverlay.hasSelection }) ?? activeContainer
+    }
+
+    func recolorLassoSelection(hex: String) {
+        activeLassoContainer?.lassoOverlay.recolorSelection(hex: hex)
+    }
+
+    func copyLassoSelection() {
+        activeLassoContainer?.lassoOverlay.copySelectionToClipboard()
+    }
+
+    func cutLassoSelection() {
+        activeLassoContainer?.lassoOverlay.cutSelectionToClipboard()
+    }
+
+    func duplicateLassoSelection() {
+        activeLassoContainer?.lassoOverlay.duplicateSelection()
+    }
+
+    func deleteLassoSelection() {
+        activeLassoContainer?.lassoOverlay.deleteSelection()
+    }
+
+    func captureLassoSelectionImage() -> UIImage? {
+        activeLassoContainer?.lassoOverlay.captureSelectionImage()
+    }
+
+    func clearLassoSelection() {
+        mountedPages.values.forEach { $0.lassoOverlay.clearSelection() }
+    }
+
+    func pasteFromClipboardOnActivePage() {
+        guard let container = ensureActivePageMounted() else { return }
+        container.pasteFromClipboard()
+    }
+
     func setAllRevealersOnActivePage(revealed: Bool) {
         guard let container = ensureActivePageMounted() else { return }
         container.setAllRevealers(revealed: revealed)
@@ -798,15 +943,21 @@ final class NotebookCanvasViewController: UIViewController, UIScrollViewDelegate
         let targetWidth = pages[safe: activePageIndex]?.size.width ?? (pages.first?.size.width ?? 768)
         let availableWidth = max(240, scrollView.bounds.width - 24)
         let desired = availableWidth / max(1, targetWidth)
-        let clamped = max(scrollView.minimumZoomScale, min(scrollView.maximumZoomScale, desired))
+        let clamped = max(0.35, min(4.0, desired))
+        scrollView.minimumZoomScale = 0.35
+        scrollView.maximumZoomScale = 4.0
         scrollView.setZoomScale(clamped, animated: animated)
+        applyZoomLockState()
         centerContentIfNeeded()
         delegate?.canvasController(self, didChangeZoomPercent: Int(round(clamped * 100)))
     }
 
     func stepZoom(factor: CGFloat) {
-        let target = max(scrollView.minimumZoomScale, min(scrollView.maximumZoomScale, scrollView.zoomScale * factor))
+        let target = max(0.35, min(4.0, scrollView.zoomScale * factor))
+        scrollView.minimumZoomScale = 0.35
+        scrollView.maximumZoomScale = 4.0
         scrollView.setZoomScale(target, animated: true)
+        applyZoomLockState()
         centerContentIfNeeded()
         delegate?.canvasController(self, didChangeZoomPercent: Int(round(target * 100)))
     }
@@ -860,12 +1011,30 @@ final class NotebookCanvasViewController: UIViewController, UIScrollViewDelegate
         let scaledH = contentView.frame.height * scrollView.zoomScale
         let offsetX = max((scrollView.bounds.width - scaledW) * 0.5, 0)
         let offsetY = max((scrollView.bounds.height - scaledH) * 0.5, 16)
-        let bottomInset: CGFloat = isBottomDockVisible ? 132 : 28
+
+        var topInset: CGFloat = offsetY
+        var bottomInset: CGFloat = max(offsetY, 28)
+        var leftInset: CGFloat = offsetX
+        var rightInset: CGFloat = offsetX
+
+        if isBottomDockVisible {
+            switch dockPosition {
+            case .bottom:
+                bottomInset = max(offsetY, 132)
+            case .top:
+                topInset = max(offsetY, 128)
+            case .left:
+                leftInset = max(offsetX, 92)
+            case .right:
+                rightInset = max(offsetX, 92)
+            }
+        }
+
         scrollView.contentInset = UIEdgeInsets(
-            top: offsetY,
-            left: offsetX,
-            bottom: max(offsetY, bottomInset),
-            right: offsetX
+            top: topInset,
+            left: leftInset,
+            bottom: bottomInset,
+            right: rightInset
         )
     }
 

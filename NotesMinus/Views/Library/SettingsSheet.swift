@@ -42,6 +42,59 @@ struct SettingsSheet: View {
                     }
                 }
 
+                Section("Appearance & Toolbar") {
+                    Picker("App Accent Theme", selection: $store.preferences.accentTheme) {
+                        ForEach(AppAccentTheme.allCases) { theme in
+                            HStack {
+                                Circle()
+                                    .fill(Color(UIColor(hex: theme.colorHex)))
+                                    .frame(width: 14, height: 14)
+                                Text(theme.displayName)
+                            }
+                            .tag(theme)
+                        }
+                    }
+
+                    Picker("Toolbar Dock Position", selection: $store.preferences.dockPosition) {
+                        ForEach(DockPosition.allCases) { pos in
+                            Label(pos.displayName, systemImage: pos.systemImage).tag(pos)
+                        }
+                    }
+
+                    Toggle("Show Quick Color & Size Bar", isOn: $store.preferences.showQuickColorBar)
+
+                    VStack(alignment: .leading, spacing: 8) {
+                        HStack {
+                            Text("Favorite Ink Swatches")
+                                .font(.subheadline)
+                            Spacer()
+                            Button("Reset") {
+                                store.preferences.favoriteColorHexes = AppPreferences.defaultFavoriteColors
+                            }
+                            .font(.caption.weight(.medium))
+                        }
+
+                        HStack(spacing: 8) {
+                            ForEach(Array(store.preferences.favoriteColorHexes.enumerated()), id: \.offset) { idx, hex in
+                                ColorPicker(
+                                    "",
+                                    selection: Binding(
+                                        get: { Color(UIColor(hex: hex)) },
+                                        set: { newColor in
+                                            guard store.preferences.favoriteColorHexes.indices.contains(idx) else { return }
+                                            store.preferences.favoriteColorHexes[idx] = UIColor(newColor).hexString
+                                        }
+                                    ),
+                                    supportsOpacity: false
+                                )
+                                .labelsHidden()
+                                .frame(width: 28, height: 28)
+                            }
+                        }
+                    }
+                    .padding(.vertical, 2)
+                }
+
                 Section("Canvas & Input") {
                     Picker("Page Scroll Direction", selection: $store.preferences.scrollDirection) {
                         ForEach(ScrollDirectionMode.allCases) { mode in
@@ -50,8 +103,6 @@ struct SettingsSheet: View {
                     }
 
                     Toggle("Allow Finger Drawing by Default", isOn: $store.preferences.defaultAllowsFingerDrawing)
-
-                    Toggle("Show Quick Color & Size Bar", isOn: $store.preferences.showQuickColorBar)
                 }
 
                 Section {
@@ -104,7 +155,7 @@ struct SettingsSheet: View {
                     HStack {
                         Text("Version")
                         Spacer()
-                        Text("2.2.0")
+                        Text("2.3.0")
                             .foregroundStyle(.secondary)
                     }
                 }

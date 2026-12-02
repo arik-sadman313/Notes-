@@ -11,6 +11,7 @@ struct NotesMinusApp: App {
             LibraryView(pendingOpenNoteID: $pendingOpenNoteID)
                 .environmentObject(store)
                 .environmentObject(security)
+                .tint(Color(UIColor(hex: store.preferences.accentTheme.colorHex)))
                 .onOpenURL { url in
                     guard url.pathExtension.lowercased() == "pdf" else { return }
                     let accessed = url.startAccessingSecurityScopedResource()

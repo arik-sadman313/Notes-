@@ -26,6 +26,10 @@ struct NoteEditorView: View {
     @State private var zoomPercent: Int = 100
     @State private var scrollToPageIndex: Int?
     @State private var selectedAnnotation: SelectedAnnotationInfo?
+    @State private var selectedLasso: LassoSelectionInfo?
+    @State private var isZoomLocked: Bool = false
+    @State private var isFullScreenMode: Bool = false
+    @ObservedObject private var clipboard = CanvasClipboard.shared
 
     private enum EditorSheet: Identifiable {
         case pages
@@ -93,6 +97,26 @@ struct NoteEditorView: View {
         activePage?.isBookmarked ?? false
     }
 
+    private var dockPositionBinding: Binding<DockPosition> {
+        Binding(
+            get: { store.preferences.dockPosition },
+            set: { store.preferences.dockPosition = $0 }
+        )
+    }
+
+    private var favoriteColorsBinding: Binding<[String]> {
+        Binding(
+            get: { store.preferences.favoriteColorHexes },
+            set: { store.preferences.favoriteColorHexes = $0 }
+        )
+    }
+
+    private var accessoryBottomPadding: CGFloat {
+        (isDockCurrentlyVisible && !isDockCollapsed && store.preferences.dockPosition == .bottom && !dockState.useSystemToolPicker)
+            ? 124
+            : 22
+    }
+
     var body: some View {
         ZStack {
             HStack(spacing: 0) {
@@ -110,7 +134,10 @@ struct NoteEditorView: View {
                     scrollToPageIndex: $scrollToPageIndex,
                     zoomPercent: $zoomPercent,
                     selectedAnnotation: $selectedAnnotation,
+                    selectedLasso: $selectedLasso,
                     scrollDirection: scrollDirection,
+                    dockPosition: store.preferences.dockPosition,
+                    isZoomLocked: isZoomLocked,
                     isBottomDockVisible: isDockCurrentlyVisible && !isDockCollapsed && !dockState.useSystemToolPicker,
                     store: store,
                     commandProxy: commandProxy,
@@ -134,119 +161,218 @@ struct NoteEditorView: View {
                 }
             }
 
-            // Top-left floating page, zoom, PDF comfort & active-recall controls
-            VStack {
-                HStack(spacing: 8) {
-                    HStack(spacing: 8) {
-                        Button {
-                            activeSheet = .pages
-                        } label: {
+            // Top-left floating page, zoom, PDF comfort & active-recall controls (or Full-Screen exit pill)
+            if isFullScreenMode {
+                VStack {
+                    HStack {
+                        Spacer()
+                        HStack(spacing: 10) {
                             Text("p.\(min(pages.count, activePageIndex + 1))/\(max(1, pages.count))")
-                                .font(.caption.monospacedDigit().weight(.semibold))
-                        }
-                        .buttonStyle(.plain)
-
-                        Button {
-                            toggleBookmarkOnActivePage()
-                        } label: {
-                            Image(systemName: isActivePageBookmarked ? "bookmark.fill" : "bookmark")
-                                .font(.caption)
-                                .foregroundStyle(isActivePageBookmarked ? Color.orange : Color.secondary)
-                        }
-                        .buttonStyle(.plain)
-
-                        Divider().frame(height: 12)
-
-                        Menu {
-                            Button {
-                                commandProxy.fitToWidth()
-                            } label: {
-                                Label("Fit to Width", systemImage: "arrow.left.and.right.circle")
-                            }
-                            Button {
-                                commandProxy.zoomIn()
-                            } label: {
-                                Label("Zoom In", systemImage: "plus.magnifyingglass")
-                            }
-                            Button {
-                                commandProxy.zoomOut()
-                            } label: {
-                                Label("Zoom Out", systemImage: "minus.magnifyingglass")
-                            }
-                        } label: {
-                            Text("\(zoomPercent)%")
-                                .font(.caption2.monospacedDigit().weight(.medium))
+                                .font(.caption2.monospacedDigit().weight(.semibold))
                                 .foregroundStyle(.secondary)
+
+                            Button {
+                                commandProxy.undo()
+                            } label: {
+                                Image(systemName: "arrow.uturn.backward")
+                                    .font(.caption.weight(.semibold))
+                            }
+                            .disabled(!canUndo)
+
+                            Button {
+                                withAnimation(.easeInOut(duration: 0.2)) {
+                                    isFullScreenMode = false
+                                }
+                            } label: {
+                                Label("Exit", systemImage: "arrow.down.right.and.arrow.up.left")
+                                    .font(.caption.weight(.semibold))
+                            }
                         }
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 7)
+                        .background(.ultraThinMaterial, in: Capsule())
+                        .shadow(color: .black.opacity(0.14), radius: 6, y: 2)
                     }
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 6)
-                    .background(.ultraThinMaterial, in: Capsule())
-                    .shadow(color: .black.opacity(0.08), radius: 4, y: 2)
-
-                    if isActivePagePDF {
-                        HStack(spacing: 8) {
+                    .padding(.horizontal, 12)
+                    .padding(.top, 10)
+                    Spacer()
+                }
+            } else {
+                VStack {
+                    HStack(spacing: 8) {
+                        HStack(spacing: 6) {
                             Button {
-                                togglePDFDarkMode()
+                                if activePageIndex > 0 {
+                                    scrollToPageIndex = activePageIndex - 1
+                                }
                             } label: {
-                                Image(systemName: (activePage?.pdfDarkFilter ?? false) ? "moon.fill" : "moon")
-                                    .font(.caption)
-                                    .foregroundStyle((activePage?.pdfDarkFilter ?? false) ? Color.indigo : Color.secondary)
+                                Image(systemName: "chevron.left")
+                                    .font(.caption2.weight(.bold))
+                                    .foregroundStyle(activePageIndex > 0 ? Color.primary : Color.secondary.opacity(0.4))
                             }
-                            .help("Toggle PDF Dark Reading Filter")
+                            .buttonStyle(.plain)
+                            .disabled(activePageIndex <= 0)
 
                             Button {
-                                toggleRightNoteMargin()
+                                activeSheet = .pages
                             } label: {
-                                Image(systemName: (activePage?.rightNoteMargin ?? 0) > 0 ? "sidebar.right" : "rectangle.righthalf.inset.filled")
-                                    .font(.caption)
-                                    .foregroundStyle((activePage?.rightNoteMargin ?? 0) > 0 ? Color.accentColor : Color.secondary)
+                                Text("p.\(min(pages.count, activePageIndex + 1))/\(max(1, pages.count))")
+                                    .font(.caption.monospacedDigit().weight(.semibold))
                             }
-                            .help("Toggle Right Note-Taking Margin")
+                            .buttonStyle(.plain)
+
+                            Button {
+                                if activePageIndex + 1 < pages.count {
+                                    scrollToPageIndex = activePageIndex + 1
+                                }
+                            } label: {
+                                Image(systemName: "chevron.right")
+                                    .font(.caption2.weight(.bold))
+                                    .foregroundStyle(activePageIndex + 1 < pages.count ? Color.primary : Color.secondary.opacity(0.4))
+                            }
+                            .buttonStyle(.plain)
+                            .disabled(activePageIndex + 1 >= pages.count)
+
+                            Button {
+                                addBlankPageAtEnd()
+                            } label: {
+                                Image(systemName: "plus")
+                                    .font(.caption2.weight(.bold))
+                                    .foregroundStyle(Color.accentColor)
+                            }
+                            .buttonStyle(.plain)
+                            .help("Add Blank Page")
+
+                            Divider().frame(height: 12)
+
+                            Button {
+                                toggleBookmarkOnActivePage()
+                            } label: {
+                                Image(systemName: isActivePageBookmarked ? "bookmark.fill" : "bookmark")
+                                    .font(.caption)
+                                    .foregroundStyle(isActivePageBookmarked ? Color.orange : Color.secondary)
+                            }
+                            .buttonStyle(.plain)
+
+                            Divider().frame(height: 12)
+
+                            Menu {
+                                Button {
+                                    commandProxy.fitToWidth()
+                                } label: {
+                                    Label("Fit to Width", systemImage: "arrow.left.and.right.circle")
+                                }
+                                Button {
+                                    commandProxy.zoomIn()
+                                } label: {
+                                    Label("Zoom In", systemImage: "plus.magnifyingglass")
+                                }
+                                Button {
+                                    commandProxy.zoomOut()
+                                } label: {
+                                    Label("Zoom Out", systemImage: "minus.magnifyingglass")
+                                }
+                                Divider()
+                                Toggle(isOn: $isZoomLocked) {
+                                    Label("Lock Pinch Zoom", systemImage: isZoomLocked ? "lock.fill" : "lock.open")
+                                }
+                            } label: {
+                                HStack(spacing: 3) {
+                                    if isZoomLocked {
+                                        Image(systemName: "lock.fill")
+                                            .font(.caption2)
+                                            .foregroundStyle(Color.orange)
+                                    }
+                                    Text("\(zoomPercent)%")
+                                        .font(.caption2.monospacedDigit().weight(.medium))
+                                        .foregroundStyle(.secondary)
+                                }
+                            }
                         }
                         .padding(.horizontal, 10)
                         .padding(.vertical, 6)
                         .background(.ultraThinMaterial, in: Capsule())
                         .shadow(color: .black.opacity(0.08), radius: 4, y: 2)
-                    }
 
-                    if !(activePage?.revealers.isEmpty ?? true) {
-                        Menu {
-                            Button {
-                                commandProxy.setAllRevealers(revealed: false)
-                            } label: {
-                                Label("Cover All (Quiz Mode)", systemImage: "eye.slash")
+                        if isActivePagePDF {
+                            HStack(spacing: 8) {
+                                Button {
+                                    togglePDFDarkMode()
+                                } label: {
+                                    Image(systemName: (activePage?.pdfDarkFilter ?? false) ? "moon.fill" : "moon")
+                                        .font(.caption)
+                                        .foregroundStyle((activePage?.pdfDarkFilter ?? false) ? Color.indigo : Color.secondary)
+                                }
+                                .help("Toggle PDF Dark Reading Filter")
+
+                                Button {
+                                    toggleRightNoteMargin()
+                                } label: {
+                                    Image(systemName: (activePage?.rightNoteMargin ?? 0) > 0 ? "sidebar.right" : "rectangle.righthalf.inset.filled")
+                                        .font(.caption)
+                                        .foregroundStyle((activePage?.rightNoteMargin ?? 0) > 0 ? Color.accentColor : Color.secondary)
+                                }
+                                .help("Toggle Right Note-Taking Margin")
                             }
-                            Button {
-                                commandProxy.setAllRevealers(revealed: true)
-                            } label: {
-                                Label("Reveal All Answers", systemImage: "eye")
-                            }
-                            Divider()
-                            Button(role: .destructive) {
-                                commandProxy.clearAllRevealers()
-                            } label: {
-                                Label("Delete All Study Tape", systemImage: "trash")
-                            }
-                        } label: {
-                            HStack(spacing: 4) {
-                                Image(systemName: "rectangle.inset.filled")
-                                Text("\(activePage?.revealers.count ?? 0)")
-                            }
-                            .font(.caption2.weight(.semibold))
-                            .padding(.horizontal, 9)
+                            .padding(.horizontal, 10)
                             .padding(.vertical, 6)
                             .background(.ultraThinMaterial, in: Capsule())
-                            .foregroundStyle(Color.accentColor)
                             .shadow(color: .black.opacity(0.08), radius: 4, y: 2)
                         }
-                    }
 
+                        if !(activePage?.revealers.isEmpty ?? true) {
+                            Menu {
+                                Button {
+                                    commandProxy.setAllRevealers(revealed: false)
+                                } label: {
+                                    Label("Cover All (Quiz Mode)", systemImage: "eye.slash")
+                                }
+                                Button {
+                                    commandProxy.setAllRevealers(revealed: true)
+                                } label: {
+                                    Label("Reveal All Answers", systemImage: "eye")
+                                }
+                                Divider()
+                                Button(role: .destructive) {
+                                    commandProxy.clearAllRevealers()
+                                } label: {
+                                    Label("Delete All Study Tape", systemImage: "trash")
+                                }
+                            } label: {
+                                HStack(spacing: 4) {
+                                    Image(systemName: "rectangle.inset.filled")
+                                    Text("\(activePage?.revealers.count ?? 0)")
+                                }
+                                .font(.caption2.weight(.semibold))
+                                .padding(.horizontal, 9)
+                                .padding(.vertical, 6)
+                                .background(.ultraThinMaterial, in: Capsule())
+                                .foregroundStyle(Color.accentColor)
+                                .shadow(color: .black.opacity(0.08), radius: 4, y: 2)
+                            }
+                        }
+
+                        if clipboard.hasContent {
+                            Button {
+                                commandProxy.pasteClipboard()
+                            } label: {
+                                Label("Paste", systemImage: "doc.on.clipboard")
+                                    .font(.caption2.weight(.semibold))
+                                    .padding(.horizontal, 9)
+                                    .padding(.vertical, 6)
+                                    .background(.ultraThinMaterial, in: Capsule())
+                                    .foregroundStyle(Color.accentColor)
+                                    .shadow(color: .black.opacity(0.08), radius: 4, y: 2)
+                            }
+                            .buttonStyle(.plain)
+                        }
+
+                        Spacer()
+                    }
+                    .padding(.horizontal, 12)
+                    .padding(.top, 8)
                     Spacer()
                 }
-                .padding(.horizontal, 12)
-                .padding(.top, 8)
-                Spacer()
             }
 
             // Draggable Study Widgets stacked cleanly without clipping
@@ -311,41 +437,59 @@ struct NoteEditorView: View {
                         onDelete: { commandProxy.deleteSelected() },
                         onDone: { commandProxy.clearSelection() }
                     )
-                    .padding(.bottom, isDockCurrentlyVisible ? 124 : 20)
+                    .padding(.bottom, accessoryBottomPadding)
                 }
             }
 
-            // Custom Floating Tool Dock
-            if isDockCurrentlyVisible {
+            // Notes+-style Floating Lasso Action Bar
+            if let lasso = selectedLasso {
                 VStack {
                     Spacer()
-                    FloatingToolDock(
-                        dockState: $dockState,
-                        isRulerActive: $isRulerActive,
-                        isCollapsed: $isDockCollapsed,
-                        showQuickColorBar: store.preferences.showQuickColorBar,
-                        onInsertTextBox: {
-                            toolMode = .pan
-                            commandProxy.addTextBox()
+                    LassoActionBar(
+                        info: lasso,
+                        colors: store.preferences.favoriteColorHexes.isEmpty ? AppPreferences.defaultFavoriteColors : store.preferences.favoriteColorHexes,
+                        onRecolor: { hex in commandProxy.recolorLasso(hex: hex) },
+                        onCopy: { commandProxy.copyLasso() },
+                        onCut: { commandProxy.cutLasso() },
+                        onDuplicate: { commandProxy.duplicateLasso() },
+                        onPaste: clipboard.hasContent ? { commandProxy.pasteClipboard() } : nil,
+                        onCopyScreenshot: {
+                            if let img = commandProxy.captureLassoImage() {
+                                UIPasteboard.general.image = img
+                            }
                         },
-                        onInsertStickyNote: {
-                            toolMode = .pan
-                            commandProxy.addTextBox(stickyFillHex: "#FFF9C4")
+                        onShareScreenshot: {
+                            if let img = commandProxy.captureLassoImage(), let data = img.pngData() {
+                                let url = FileManager.default.temporaryDirectory
+                                    .appendingPathComponent("NotesMinus-Lasso-\(Int(Date().timeIntervalSince1970)).png")
+                                try? data.write(to: url, options: .atomic)
+                                activeSheet = .share(url)
+                            }
                         },
-                        onOpenStamps: {
-                            activeSheet = .stampPicker
+                        onInsertCutout: {
+                            if let img = commandProxy.captureLassoImage(),
+                               let data = img.pngData(),
+                               let filename = store.saveImageAsset(data, for: noteID) {
+                                commandProxy.clearLasso()
+                                toolMode = .pan
+                                commandProxy.insertImage(filename: filename, imageSize: img.size)
+                            }
                         },
-                        onInsertPhoto: {
-                            showingPhotoPicker = true
-                        }
+                        onDelete: { commandProxy.deleteLasso() },
+                        onDone: { commandProxy.clearLasso() }
                     )
-                    .padding(.horizontal, 10)
-                    .padding(.bottom, 8)
+                    .padding(.bottom, accessoryBottomPadding)
                 }
+            }
+
+            // Custom Floating Tool Dock (customizable Top / Bottom / Left / Right)
+            if isDockCurrentlyVisible {
+                dockContainerView
             }
         }
         .navigationTitle(note?.title ?? "Notebook")
         .navigationBarTitleDisplayMode(.inline)
+        .toolbar(isFullScreenMode ? .hidden : .visible, for: .navigationBar)
         .toolbar {
             ToolbarItem(placement: .topBarLeading) {
                 HStack(spacing: 8) {
@@ -400,6 +544,15 @@ struct NoteEditorView: View {
                 }
                 .help(allowsFingerDrawing ? "Finger & Pencil Writing ON" : "Apple Pencil Only (Finger scrolls)")
 
+                Button {
+                    withAnimation(.easeInOut(duration: 0.2)) {
+                        isFullScreenMode.toggle()
+                    }
+                } label: {
+                    Image(systemName: "arrow.up.left.and.arrow.down.right")
+                }
+                .help("Focus Full-Screen Mode")
+
                 Menu {
                     Section("Insert") {
                         Button {
@@ -438,6 +591,33 @@ struct NoteEditorView: View {
                     }
 
                     Section("View & Navigation") {
+                        Button {
+                            withAnimation(.easeInOut(duration: 0.2)) {
+                                isFullScreenMode.toggle()
+                            }
+                        } label: {
+                            Label(
+                                isFullScreenMode ? "Exit Full-Screen Focus" : "Full-Screen Focus Mode",
+                                systemImage: isFullScreenMode ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right"
+                            )
+                        }
+
+                        Toggle(isOn: $isZoomLocked) {
+                            Label("Lock Pinch Zoom", systemImage: isZoomLocked ? "lock.fill" : "lock.open")
+                        }
+
+                        Menu {
+                            ForEach(DockPosition.allCases) { pos in
+                                Button {
+                                    store.preferences.dockPosition = pos
+                                } label: {
+                                    Label(pos.displayName, systemImage: pos.systemImage)
+                                }
+                            }
+                        } label: {
+                            Label("Toolbar Position: \(store.preferences.dockPosition.displayName)", systemImage: store.preferences.dockPosition.systemImage)
+                        }
+
                         Button {
                             commandProxy.fitToWidth()
                         } label: {
@@ -825,6 +1005,68 @@ struct NoteEditorView: View {
             UserDefaults.standard.set(data, forKey: dockDefaultsKey)
         }
     }
+
+    @ViewBuilder
+    private var dockContainerView: some View {
+        let dockView = FloatingToolDock(
+            dockState: $dockState,
+            isRulerActive: $isRulerActive,
+            isCollapsed: $isDockCollapsed,
+            dockPosition: dockPositionBinding,
+            favoriteColors: favoriteColorsBinding,
+            showQuickColorBar: store.preferences.showQuickColorBar,
+            onToolActivated: {
+                if toolMode != .draw {
+                    toolMode = .draw
+                }
+            },
+            onInsertTextBox: {
+                toolMode = .pan
+                commandProxy.addTextBox()
+            },
+            onInsertStickyNote: {
+                toolMode = .pan
+                commandProxy.addTextBox(stickyFillHex: "#FFF9C4")
+            },
+            onOpenStamps: {
+                activeSheet = .stampPicker
+            },
+            onInsertPhoto: {
+                showingPhotoPicker = true
+            }
+        )
+
+        switch store.preferences.dockPosition {
+        case .bottom:
+            VStack {
+                Spacer()
+                dockView
+                    .padding(.horizontal, 10)
+                    .padding(.bottom, 8)
+            }
+        case .top:
+            VStack {
+                dockView
+                    .padding(.horizontal, 10)
+                    .padding(.top, isFullScreenMode ? 12 : 46)
+                Spacer()
+            }
+        case .left:
+            HStack {
+                dockView
+                    .padding(.leading, 8)
+                    .padding(.vertical, 52)
+                Spacer()
+            }
+        case .right:
+            HStack {
+                Spacer()
+                dockView
+                    .padding(.trailing, 8)
+                    .padding(.vertical, 52)
+            }
+        }
+    }
 }
 
 // MARK: - Split-Screen Secondary Pane
@@ -1206,6 +1448,116 @@ private struct SelectedAnnotationBar: View {
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 8)
+        .background(.ultraThickMaterial, in: Capsule())
+        .overlay(Capsule().stroke(Color.primary.opacity(0.12), lineWidth: 1))
+        .shadow(color: .black.opacity(0.18), radius: 10, y: 4)
+    }
+}
+
+private struct LassoActionBar: View {
+    let info: LassoSelectionInfo
+    let colors: [String]
+    let onRecolor: (String) -> Void
+    let onCopy: () -> Void
+    let onCut: () -> Void
+    let onDuplicate: () -> Void
+    let onPaste: (() -> Void)?
+    let onCopyScreenshot: () -> Void
+    let onShareScreenshot: () -> Void
+    let onInsertCutout: () -> Void
+    let onDelete: () -> Void
+    let onDone: () -> Void
+
+    var body: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 10) {
+                Label(info.summaryLabel, systemImage: info.isFreehandRegion ? "lasso" : "rectangle.dashed")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+
+                if info.totalItemCount > 0 {
+                    Divider().frame(height: 18)
+
+                    HStack(spacing: 5) {
+                        ForEach(colors.prefix(5), id: \.self) { hex in
+                            Button {
+                                onRecolor(hex)
+                            } label: {
+                                Circle()
+                                    .fill(Color(UIColor(hex: hex)))
+                                    .frame(width: 18, height: 18)
+                                    .overlay(Circle().stroke(Color.primary.opacity(0.3), lineWidth: 1))
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+
+                    Divider().frame(height: 18)
+
+                    Button(action: onCopy) {
+                        Image(systemName: "doc.on.doc")
+                            .font(.subheadline)
+                    }
+                    .help("Copy Selection")
+
+                    Button(action: onCut) {
+                        Image(systemName: "scissors")
+                            .font(.subheadline)
+                    }
+                    .help("Cut Selection")
+
+                    Button(action: onDuplicate) {
+                        Image(systemName: "plus.square.on.square")
+                            .font(.subheadline)
+                    }
+                    .help("Duplicate")
+                }
+
+                if let onPaste {
+                    Button(action: onPaste) {
+                        Image(systemName: "doc.on.clipboard")
+                            .font(.subheadline)
+                    }
+                    .help("Paste Clipboard")
+                }
+
+                Menu {
+                    Button(action: onCopyScreenshot) {
+                        Label("Copy Region Image", systemImage: "camera.viewfinder")
+                    }
+                    Button(action: onInsertCutout) {
+                        Label("Insert Cutout onto Page", systemImage: "photo.badge.plus")
+                    }
+                    Button(action: onShareScreenshot) {
+                        Label("Share / Save PNG...", systemImage: "square.and.arrow.up")
+                    }
+                } label: {
+                    Label("Capture", systemImage: "camera.viewfinder")
+                        .font(.caption.weight(.semibold))
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.mini)
+
+                if info.totalItemCount > 0 {
+                    Button(role: .destructive, action: onDelete) {
+                        Image(systemName: "trash")
+                            .font(.subheadline)
+                    }
+                    .help("Delete Selection")
+                }
+
+                Button(action: onDone) {
+                    Text("Done")
+                        .font(.caption.weight(.semibold))
+                }
+                .buttonStyle(.borderedProminent)
+                .controlSize(.mini)
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 8)
+        }
+        .frame(maxWidth: 740)
         .background(.ultraThickMaterial, in: Capsule())
         .overlay(Capsule().stroke(Color.primary.opacity(0.12), lineWidth: 1))
         .shadow(color: .black.opacity(0.18), radius: 10, y: 4)

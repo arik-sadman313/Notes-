@@ -32,6 +32,8 @@
 		1AC442184877F440A640F86A /* PDFSearchAndOutlineSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = C66A7458F682B48CB156B31D /* PDFSearchAndOutlineSheet.swift */; };
 		C2D3E4F5061728394A5B6C7D /* StampPickerSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = D3E4F5061728394A5B6C7D8E /* StampPickerSheet.swift */; };
 		E4F5061728394A5B6C7D8E9F /* DocumentPickerSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = F5061728394A5B6C7D8E9F01 /* DocumentPickerSheet.swift */; };
+		A1B2C3D40000000000000101 /* ClipboardManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D40000000000000201 /* ClipboardManager.swift */; };
+		A1B2C3D40000000000000102 /* LassoOverlayView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D40000000000000202 /* LassoOverlayView.swift */; };
 		9A88A6BDDEA1FF4E776873BD /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = D16C382096965361ED874B9C /* Assets.xcassets */; };
 /* End PBXBuildFile section */
 
@@ -62,6 +64,8 @@
 		C66A7458F682B48CB156B31D /* PDFSearchAndOutlineSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "PDFSearchAndOutlineSheet.swift"; path = "NotesMinus/Views/Editor/PDFSearchAndOutlineSheet.swift"; sourceTree = SOURCE_ROOT; };
 		D3E4F5061728394A5B6C7D8E /* StampPickerSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "StampPickerSheet.swift"; path = "NotesMinus/Views/Editor/StampPickerSheet.swift"; sourceTree = SOURCE_ROOT; };
 		F5061728394A5B6C7D8E9F01 /* DocumentPickerSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "DocumentPickerSheet.swift"; path = "NotesMinus/Views/Library/DocumentPickerSheet.swift"; sourceTree = SOURCE_ROOT; };
+		A1B2C3D40000000000000201 /* ClipboardManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "ClipboardManager.swift"; path = "NotesMinus/Services/ClipboardManager.swift"; sourceTree = SOURCE_ROOT; };
+		A1B2C3D40000000000000202 /* LassoOverlayView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "LassoOverlayView.swift"; path = "NotesMinus/Views/Editor/LassoOverlayView.swift"; sourceTree = SOURCE_ROOT; };
 		D16C382096965361ED874B9C /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; name = "Assets.xcassets"; path = "NotesMinus/Assets.xcassets"; sourceTree = SOURCE_ROOT; };
 		849AC3C571DEA41C96275BEB /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; name = "Info.plist"; path = "NotesMinus/Info.plist"; sourceTree = SOURCE_ROOT; };
 		7E32E4A30C672923E10FE7D6 /* NotesMinus.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = "NotesMinus.app"; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -124,6 +128,7 @@
 				898B1FC41FFB54572EED89EF /* SecurityManager.swift */,
 				718AEC26AE4967341064A11E /* AudioRecorderManager.swift */,
 				4DF3D57F37B49085C00D1718 /* WiFiUploadServer.swift */,
+				A1B2C3D40000000000000201 /* ClipboardManager.swift */,
 			);
 			name = "Services";
 			sourceTree = "<group>";
@@ -172,6 +177,7 @@
 				BDD6B0978AFE32D6A042C6A1 /* StudyWidgetsOverlay.swift */,
 				C66A7458F682B48CB156B31D /* PDFSearchAndOutlineSheet.swift */,
 				D3E4F5061728394A5B6C7D8E /* StampPickerSheet.swift */,
+				A1B2C3D40000000000000202 /* LassoOverlayView.swift */,
 			);
 			name = "Editor";
 			sourceTree = "<group>";
@@ -261,6 +267,8 @@
 				1AC442184877F440A640F86A /* PDFSearchAndOutlineSheet.swift in Sources */,
 				C2D3E4F5061728394A5B6C7D /* StampPickerSheet.swift in Sources */,
 				E4F5061728394A5B6C7D8E9F /* DocumentPickerSheet.swift in Sources */,
+				A1B2C3D40000000000000101 /* ClipboardManager.swift in Sources */,
+				A1B2C3D40000000000000102 /* LassoOverlayView.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -307,14 +315,14 @@
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 6;
+				CURRENT_PROJECT_VERSION = 7;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = NotesMinus/Info.plist;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 2.2.0;
+				MARKETING_VERSION = 2.3.0;
 				PRODUCT_BUNDLE_IDENTIFIER = com.notesminus.app;
 				PRODUCT_NAME = NotesMinus;
 				TARGETED_DEVICE_FAMILY = "1,2";
@@ -327,14 +335,14 @@
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 6;
+				CURRENT_PROJECT_VERSION = 7;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = NotesMinus/Info.plist;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 2.2.0;
+				MARKETING_VERSION = 2.3.0;
 				PRODUCT_BUNDLE_IDENTIFIER = com.notesminus.app;
 				PRODUCT_NAME = NotesMinus;
 				TARGETED_DEVICE_FAMILY = "1,2";

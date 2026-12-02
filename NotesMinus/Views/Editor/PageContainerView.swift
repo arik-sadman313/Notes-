@@ -352,7 +352,10 @@ final class CustomInkOverlayView: UIView, UIGestureRecognizerDelegate {
         }
 
         // Only handle touches when a custom non-PencilKit tool is active (Custom Lines, Laser, Revealer).
-        // For PencilKit pens & erasers, return false so PKCanvasView receives touches directly!
+        // For PencilKit pens, erasers, and Lasso, return false so PKCanvasView or LassoOverlayView receives touches!
+        if activeSlot.kind == .lasso {
+            return false
+        }
         if !activeSlot.kind.isPencilKitTool {
             return true
         }
@@ -1511,7 +1514,7 @@ final class AnnotationTextBoxView: UIView, UITextViewDelegate {
 
 // MARK: - Complete Single Page Canvas Container
 
-final class PageContainerView: UIView, PKCanvasViewDelegate, UIGestureRecognizerDelegate {
+final class PageContainerView: UIView, PKCanvasViewDelegate, UIGestureRecognizerDelegate, LassoOverlayHost {
     private(set) var page: NotePage
     let noteID: UUID
     let store: LibraryStore
@@ -1524,6 +1527,7 @@ final class PageContainerView: UIView, PKCanvasViewDelegate, UIGestureRecognizer
     let canvasView = PKCanvasView()
     private let customInkOverlay = CustomInkOverlayView()
     private let annotationLayer = PassThroughAnnotationView()
+    let lassoOverlay = LassoOverlayView()
     private let strokeTracker = PassiveStrokeTrackerRecognizer()
 
     private var textBoxViews: [UUID: AnnotationTextBoxView] = [:]
@@ -1551,6 +1555,9 @@ final class PageContainerView: UIView, PKCanvasViewDelegate, UIGestureRecognizer
         didSet {
             annotationLayer.isDrawModeActive = isDrawModeActive
             customInkOverlay.isDrawModeActive = isDrawModeActive
+            let useLasso = isDrawModeActive && (dockState.selectedSlot.kind == .lasso)
+            lassoOverlay.isActive = useLasso
+            canvasView.isUserInteractionEnabled = isDrawModeActive && (dockState.selectedSlot.kind != .lasso)
             if isDrawModeActive && !oldValue {
                 endEditing(true)
                 selectAnnotation(nil)
@@ -1573,6 +1580,7 @@ final class PageContainerView: UIView, PKCanvasViewDelegate, UIGestureRecognizer
     var onUndoStateChanged: (() -> Void)?
     var onTextBoxPlaced: (() -> Void)?
     var onSelectionChanged: ((SelectedAnnotationInfo?) -> Void)?
+    var onLassoSelectionChanged: ((LassoSelectionInfo?) -> Void)?
 
     var canUndoPage: Bool { !undoStack.isEmpty }
     var canRedoPage: Bool { !redoStack.isEmpty }
@@ -1609,6 +1617,7 @@ final class PageContainerView: UIView, PKCanvasViewDelegate, UIGestureRecognizer
         setupCanvas(initialDrawing: initialDrawing)
         setupCustomInkOverlay()
         setupAnnotationLayer()
+        setupLassoOverlay()
         rebuildAnnotations()
         applyToolDockState(dockState)
     }
@@ -1672,6 +1681,7 @@ final class PageContainerView: UIView, PKCanvasViewDelegate, UIGestureRecognizer
         customInkOverlay.customStrokes = page.customStrokes
         customInkOverlay.revealers = page.revealers
         selectedAnnotationID = nil
+        lassoOverlay.clearSelection()
         rebuildAnnotations()
 
         lastCommittedSnapshot = snapshot
@@ -1804,6 +1814,13 @@ final class PageContainerView: UIView, PKCanvasViewDelegate, UIGestureRecognizer
         annotationLayer.addGestureRecognizer(tap)
     }
 
+    private func setupLassoOverlay() {
+        lassoOverlay.frame = bounds
+        lassoOverlay.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        lassoOverlay.host = self
+        addSubview(lassoOverlay)
+    }
+
     @objc private func handleAnnotationLayerTap(_ recognizer: UITapGestureRecognizer) {
         onDidBecomeActive?()
         let location = recognizer.location(in: annotationLayer)
@@ -1874,7 +1891,13 @@ final class PageContainerView: UIView, PKCanvasViewDelegate, UIGestureRecognizer
         customInkOverlay.vanishDuration = state.vanishDuration
         strokeTracker.isEraserMode = state.selectedSlot.kind.isEraser
 
-        if state.selectedSlot.kind.isPencilKitTool {
+        let useLasso = isDrawModeActive && (state.selectedSlot.kind == .lasso)
+        lassoOverlay.isActive = useLasso
+        lassoOverlay.rectSelectionMode = state.lassoRectMode
+        lassoOverlay.includesAnnotations = state.lassoIncludesAnnotations
+        canvasView.isUserInteractionEnabled = isDrawModeActive && (state.selectedSlot.kind != .lasso)
+
+        if state.selectedSlot.kind.isPencilKitTool && state.selectedSlot.kind != .lasso {
             canvasView.tool = makePKTool(from: state.selectedSlot)
         }
     }
@@ -2311,6 +2334,176 @@ final class PageContainerView: UIView, PKCanvasViewDelegate, UIGestureRecognizer
         if dockState.returnToPenAfterEraser && dockState.selectedSlot.kind.isEraser && currentCount < oldCount {
             onReturnToPenRequested?()
         }
+    }
+
+    // MARK: - LassoOverlayHost & Clipboard Paste
+
+    var currentDrawingForLasso: PKDrawing {
+        get { canvasView.drawing }
+        set {
+            isRestoringSnapshot = true
+            canvasView.drawing = newValue
+            lastDrawingSnapshot = newValue
+            isRestoringSnapshot = false
+        }
+    }
+
+    var currentPageForLasso: NotePage {
+        get { page }
+        set { page = newValue }
+    }
+
+    var lassoPageBounds: CGRect { bounds }
+
+    var isDarkPaperForLasso: Bool { isDarkPaper }
+
+    func lassoDidBeginLiveTransform() -> PageSnapshot {
+        onDidBecomeActive?()
+        return lastCommittedSnapshot
+    }
+
+    func lassoDidUpdateLiveState(drawing: PKDrawing, page updatedPage: NotePage) {
+        isRestoringSnapshot = true
+        canvasView.drawing = drawing
+        lastDrawingSnapshot = drawing
+        isRestoringSnapshot = false
+
+        page = updatedPage
+        customInkOverlay.customStrokes = updatedPage.customStrokes
+        customInkOverlay.revealers = updatedPage.revealers
+        rebuildAnnotations()
+    }
+
+    func lassoDidCommitTransform(previousSnapshot: PageSnapshot) {
+        pushUndoSnapshot(previousSnapshot)
+        onDrawingChanged?(canvasView.drawing)
+        onAnnotationsChanged?(page)
+    }
+
+    func lassoNotifySelectionChanged(_ info: LassoSelectionInfo?) {
+        onLassoSelectionChanged?(info)
+    }
+
+    func lassoRenderSnapshotImage(in rect: CGRect, clipPath: UIBezierPath?) -> UIImage? {
+        let clampedRect = rect.intersection(bounds)
+        guard !clampedRect.isEmpty, clampedRect.width >= 2, clampedRect.height >= 2 else { return nil }
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 2.0
+        format.opaque = false
+        let renderer = UIGraphicsImageRenderer(size: clampedRect.size, format: format)
+
+        let wasHidden = lassoOverlay.isHidden
+        lassoOverlay.isHidden = true
+        defer { lassoOverlay.isHidden = wasHidden }
+
+        return renderer.image { ctx in
+            let cg = ctx.cgContext
+            if let clipPath {
+                cg.saveGState()
+                cg.translateBy(x: -clampedRect.origin.x, y: -clampedRect.origin.y)
+                clipPath.addClip()
+                cg.translateBy(x: clampedRect.origin.x, y: clampedRect.origin.y)
+            }
+
+            switch page.kind {
+            case .note(let template, let theme):
+                cg.saveGState()
+                cg.translateBy(x: -clampedRect.origin.x, y: -clampedRect.origin.y)
+                PaperTemplateRenderer.draw(template: template, theme: theme, in: bounds, context: cg)
+                cg.restoreGState()
+            case .pdf(let filename, let pageIndex):
+                UIColor.white.setFill()
+                cg.fill(CGRect(origin: .zero, size: clampedRect.size))
+                if let doc = store.pdfDocument(for: filename, in: noteID),
+                   let pdfPage = doc.page(at: pageIndex) {
+                    cg.saveGState()
+                    cg.translateBy(x: -clampedRect.origin.x, y: -clampedRect.origin.y)
+                    let baseRect = CGRect(origin: .zero, size: page.baseContentSize)
+                    PDFPageRenderer.draw(pdfPage: pdfPage, in: baseRect, context: cg, darkFilter: page.pdfDarkFilter)
+                    if page.rightNoteMargin > 0 {
+                        let marginRect = CGRect(x: page.width, y: 0, width: page.rightNoteMargin, height: page.height)
+                        PaperTemplateRenderer.drawRightNoteMargin(in: marginRect, context: cg)
+                    }
+                    cg.restoreGState()
+                }
+            }
+
+            let pkImg = canvasView.drawing.image(from: clampedRect, scale: 2.0)
+            pkImg.draw(in: CGRect(origin: .zero, size: clampedRect.size))
+
+            cg.saveGState()
+            cg.translateBy(x: -clampedRect.origin.x, y: -clampedRect.origin.y)
+            customInkOverlay.layer.render(in: cg)
+            annotationLayer.layer.render(in: cg)
+            cg.restoreGState()
+
+            if clipPath != nil {
+                cg.restoreGState()
+            }
+        }
+    }
+
+    func pasteFromClipboard() {
+        guard let payload = CanvasClipboard.shared.payload else { return }
+        onDidBecomeActive?()
+        let previous = lastCommittedSnapshot
+
+        var dx: CGFloat = 24
+        var dy: CGFloat = 24
+        let sourceRect = payload.boundingRect
+        if !sourceRect.isEmpty {
+            let safeBounds = bounds.insetBy(dx: 18, dy: 18)
+            var targetOrigin = CGPoint(x: sourceRect.origin.x + 24, y: sourceRect.origin.y + 24)
+            if !safeBounds.contains(targetOrigin) {
+                targetOrigin.x = max(safeBounds.minX, min(safeBounds.maxX - min(sourceRect.width, safeBounds.width), (bounds.width - sourceRect.width) * 0.5))
+                targetOrigin.y = max(safeBounds.minY, min(safeBounds.maxY - min(sourceRect.height, safeBounds.height), (bounds.height - sourceRect.height) * 0.35))
+            }
+            dx = targetOrigin.x - sourceRect.origin.x
+            dy = targetOrigin.y - sourceRect.origin.y
+        }
+
+        if !payload.pkStrokes.isEmpty {
+            let shifted = PKDrawing(strokes: payload.pkStrokes).transformed(using: CGAffineTransform(translationX: dx, y: dy))
+            isRestoringSnapshot = true
+            canvasView.drawing = PKDrawing(strokes: canvasView.drawing.strokes + shifted.strokes)
+            lastDrawingSnapshot = canvasView.drawing
+            isRestoringSnapshot = false
+        }
+
+        for stroke in payload.customStrokes {
+            var copy = stroke
+            copy.id = UUID()
+            copy.points = stroke.points.map { StrokePoint(x: $0.x + dx, y: $0.y + dy, pressure: $0.pressure) }
+            page.customStrokes.append(copy)
+        }
+        for box in payload.textBoxes {
+            var copy = box
+            copy.id = UUID()
+            copy.x += dx
+            copy.y += dy
+            page.textBoxes.append(copy)
+        }
+        for stamp in payload.stamps {
+            var copy = stamp
+            copy.id = UUID()
+            copy.x += dx
+            copy.y += dy
+            page.stamps.append(copy)
+        }
+        for rev in payload.revealers {
+            var copy = rev
+            copy.id = UUID()
+            copy.x += dx
+            copy.y += dy
+            page.revealers.append(copy)
+        }
+
+        customInkOverlay.customStrokes = page.customStrokes
+        customInkOverlay.revealers = page.revealers
+        rebuildAnnotations()
+        pushUndoSnapshot(previous)
+        onDrawingChanged?(canvasView.drawing)
+        onAnnotationsChanged?(page)
     }
 
     // MARK: - UIGestureRecognizerDelegate

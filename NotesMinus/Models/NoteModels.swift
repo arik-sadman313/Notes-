@@ -140,6 +140,73 @@ enum ScrollDirectionMode: String, Codable, CaseIterable, Identifiable {
     }
 }
 
+enum DockPosition: String, Codable, CaseIterable, Identifiable {
+    case bottom
+    case top
+    case left
+    case right
+
+    var id: String { rawValue }
+
+    var displayName: String {
+        switch self {
+        case .bottom: return "Bottom"
+        case .top: return "Top"
+        case .left: return "Left Rail"
+        case .right: return "Right Rail"
+        }
+    }
+
+    var systemImage: String {
+        switch self {
+        case .bottom: return "dock.rectangle"
+        case .top: return "menubar.rectangle"
+        case .left: return "sidebar.left"
+        case .right: return "sidebar.right"
+        }
+    }
+
+    var isVertical: Bool {
+        self == .left || self == .right
+    }
+}
+
+enum AppAccentTheme: String, Codable, CaseIterable, Identifiable {
+    case blue
+    case indigo
+    case purple
+    case teal
+    case green
+    case orange
+    case pink
+
+    var id: String { rawValue }
+
+    var displayName: String {
+        switch self {
+        case .blue: return "Ocean Blue"
+        case .indigo: return "Indigo"
+        case .purple: return "Violet"
+        case .teal: return "Teal"
+        case .green: return "Emerald"
+        case .orange: return "Amber"
+        case .pink: return "Rose"
+        }
+    }
+
+    var colorHex: String {
+        switch self {
+        case .blue: return "#007AFF"
+        case .indigo: return "#5856D6"
+        case .purple: return "#AF52DE"
+        case .teal: return "#30B0C7"
+        case .green: return "#34C759"
+        case .orange: return "#FF9500"
+        case .pink: return "#FF2D55"
+        }
+    }
+}
+
 struct AppPreferences: Codable, Equatable {
     var defaultTemplate: PaperTemplate = .lined
     var defaultTheme: PaperTheme = .white
@@ -148,10 +215,14 @@ struct AppPreferences: Codable, Equatable {
     var defaultAllowsFingerDrawing: Bool = true
     var scrollDirection: ScrollDirectionMode = .vertical
     var showQuickColorBar: Bool = true
+    var dockPosition: DockPosition = .bottom
+    var accentTheme: AppAccentTheme = .blue
+    var favoriteColorHexes: [String] = ["#1C1C1E", "#FFFFFF", "#007AFF", "#FF3B30", "#34C759", "#FF9500", "#AF52DE"]
 
     enum CodingKeys: String, CodingKey {
         case defaultTemplate, defaultTheme, defaultOrientation
         case defaultAllowsFingerDrawing, scrollDirection, showQuickColorBar
+        case dockPosition, accentTheme, favoriteColorHexes
     }
 
     init(
@@ -160,7 +231,10 @@ struct AppPreferences: Codable, Equatable {
         defaultOrientation: PageOrientation = .portrait,
         defaultAllowsFingerDrawing: Bool = true,
         scrollDirection: ScrollDirectionMode = .vertical,
-        showQuickColorBar: Bool = true
+        showQuickColorBar: Bool = true,
+        dockPosition: DockPosition = .bottom,
+        accentTheme: AppAccentTheme = .blue,
+        favoriteColorHexes: [String] = ["#1C1C1E", "#FFFFFF", "#007AFF", "#FF3B30", "#34C759", "#FF9500", "#AF52DE"]
     ) {
         self.defaultTemplate = defaultTemplate
         self.defaultTheme = defaultTheme
@@ -168,6 +242,9 @@ struct AppPreferences: Codable, Equatable {
         self.defaultAllowsFingerDrawing = defaultAllowsFingerDrawing
         self.scrollDirection = scrollDirection
         self.showQuickColorBar = showQuickColorBar
+        self.dockPosition = dockPosition
+        self.accentTheme = accentTheme
+        self.favoriteColorHexes = favoriteColorHexes
     }
 
     init(from decoder: Decoder) throws {
@@ -178,6 +255,9 @@ struct AppPreferences: Codable, Equatable {
         defaultAllowsFingerDrawing = try c.decodeIfPresent(Bool.self, forKey: .defaultAllowsFingerDrawing) ?? true
         scrollDirection = try c.decodeIfPresent(ScrollDirectionMode.self, forKey: .scrollDirection) ?? .vertical
         showQuickColorBar = try c.decodeIfPresent(Bool.self, forKey: .showQuickColorBar) ?? true
+        dockPosition = try c.decodeIfPresent(DockPosition.self, forKey: .dockPosition) ?? .bottom
+        accentTheme = try c.decodeIfPresent(AppAccentTheme.self, forKey: .accentTheme) ?? .blue
+        favoriteColorHexes = try c.decodeIfPresent([String].self, forKey: .favoriteColorHexes) ?? ["#1C1C1E", "#FFFFFF", "#007AFF", "#FF3B30", "#34C759", "#FF9500", "#AF52DE"]
     }
 
     // Bumped key v2 so previous broken false default does not lock out existing users
@@ -617,6 +697,15 @@ struct ToolDockState: Codable, Equatable {
     var returnToPenAfterEraser: Bool
     var vanishDuration: Double
     var useSystemToolPicker: Bool
+    var hiddenTools: [DockToolKind]
+    var lassoRectMode: Bool
+    var lassoIncludesAnnotations: Bool
+
+    enum CodingKeys: String, CodingKey {
+        case slots, selectedSlotID, autoShapeEnabled, returnToPenAfterEraser
+        case vanishDuration, useSystemToolPicker, hiddenTools
+        case lassoRectMode, lassoIncludesAnnotations
+    }
 
     init(
         slots: [DockToolSlot] = DockToolSlot.defaultSlots(),
@@ -624,7 +713,10 @@ struct ToolDockState: Codable, Equatable {
         autoShapeEnabled: Bool = true,
         returnToPenAfterEraser: Bool = true,
         vanishDuration: Double = 2.0,
-        useSystemToolPicker: Bool = false
+        useSystemToolPicker: Bool = false,
+        hiddenTools: [DockToolKind] = [],
+        lassoRectMode: Bool = false,
+        lassoIncludesAnnotations: Bool = true
     ) {
         self.slots = slots
         self.selectedSlotID = selectedSlotID ?? (slots.first?.id ?? UUID())
@@ -632,6 +724,22 @@ struct ToolDockState: Codable, Equatable {
         self.returnToPenAfterEraser = returnToPenAfterEraser
         self.vanishDuration = vanishDuration
         self.useSystemToolPicker = useSystemToolPicker
+        self.hiddenTools = hiddenTools
+        self.lassoRectMode = lassoRectMode
+        self.lassoIncludesAnnotations = lassoIncludesAnnotations
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        slots = try c.decodeIfPresent([DockToolSlot].self, forKey: .slots) ?? DockToolSlot.defaultSlots()
+        selectedSlotID = try c.decodeIfPresent(UUID.self, forKey: .selectedSlotID) ?? (slots.first?.id ?? UUID())
+        autoShapeEnabled = try c.decodeIfPresent(Bool.self, forKey: .autoShapeEnabled) ?? true
+        returnToPenAfterEraser = try c.decodeIfPresent(Bool.self, forKey: .returnToPenAfterEraser) ?? true
+        vanishDuration = try c.decodeIfPresent(Double.self, forKey: .vanishDuration) ?? 2.0
+        useSystemToolPicker = try c.decodeIfPresent(Bool.self, forKey: .useSystemToolPicker) ?? false
+        hiddenTools = try c.decodeIfPresent([DockToolKind].self, forKey: .hiddenTools) ?? []
+        lassoRectMode = try c.decodeIfPresent(Bool.self, forKey: .lassoRectMode) ?? false
+        lassoIncludesAnnotations = try c.decodeIfPresent(Bool.self, forKey: .lassoIncludesAnnotations) ?? true
     }
 
     var selectedSlot: DockToolSlot {
