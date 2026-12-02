@@ -41,6 +41,7 @@ final class LassoOverlayView: UIView {
 
     var isActive: Bool = false {
         didSet {
+            guard isActive != oldValue else { return }
             if !isActive {
                 clearSelection()
             }
@@ -114,6 +115,7 @@ final class LassoOverlayView: UIView {
     }
 
     func clearSelection() {
+        let hadSelection = hasSelection || interactionMode != .none || !marqueePoints.isEmpty
         dashTimer?.invalidate()
         dashTimer = nil
         hasSelection = false
@@ -127,8 +129,10 @@ final class LassoOverlayView: UIView {
         selectedImageIDs.removeAll()
         selectedRevealerIDs.removeAll()
         interactionMode = .none
-        setNeedsDisplay()
-        host?.lassoNotifySelectionChanged(nil)
+        if hadSelection {
+            setNeedsDisplay()
+            host?.lassoNotifySelectionChanged(nil)
+        }
     }
 
     private func startDashAnimation() {

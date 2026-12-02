@@ -262,7 +262,7 @@ final class CanvasScrollView: UIScrollView {
     override func touchesShouldCancel(in view: UIView) -> Bool {
         var cursor: UIView? = view
         while let v = cursor, v !== self {
-            if v is UIControl || v is AnnotationStampView || v is AnnotationImageView || v is AnnotationTextBoxView || v is LassoOverlayView {
+            if v is UIControl || v is AnnotationStampView || v is AnnotationImageView || v is AnnotationTextBoxView || v is LassoOverlayView || v is CustomInkOverlayView {
                 return false
             }
             cursor = v.superview
@@ -276,6 +276,16 @@ final class CanvasScrollView: UIScrollView {
             if let hit = hitTest(loc, with: nil) {
                 var cursor: UIView? = hit
                 while let v = cursor, v !== self {
+                    if let custom = v as? CustomInkOverlayView {
+                        let pt = gestureRecognizer.location(in: custom)
+                        if custom.isDrawModeActive && !custom.activeSlot.kind.isPencilKitTool && custom.activeSlot.kind != .lasso {
+                            if custom.allowsFingerDrawing || custom.hasActiveStroke || custom.hasRevealer(at: pt) {
+                                return false
+                            }
+                        } else if custom.hasRevealer(at: pt) {
+                            return false
+                        }
+                    }
                     if let lasso = v as? LassoOverlayView {
                         let pt = gestureRecognizer.location(in: lasso)
                         if lasso.shouldYieldScrollPan(at: pt) {
@@ -736,7 +746,7 @@ final class NotebookCanvasViewController: UIViewController, UIScrollViewDelegate
         container.isTextBoxCreationMode = (toolMode == .text)
         container.setAllowsFingerDrawing(allowsFingerDrawing)
         container.applyToolDockState(dockState)
-        container.canvasView.isUserInteractionEnabled = isDrawing && (dockState.selectedSlot.kind != .lasso)
+        container.canvasView.isUserInteractionEnabled = isDrawing && dockState.selectedSlot.kind.isPencilKitTool && (dockState.selectedSlot.kind != .lasso)
         container.setRulerActive(isRulerActive)
 
         if let toolPicker {
@@ -756,6 +766,18 @@ final class NotebookCanvasViewController: UIViewController, UIScrollViewDelegate
         let requireTwoFingersToPan = isDrawing && allowsFingerDrawing
         scrollView.panGestureRecognizer.minimumNumberOfTouches = requireTwoFingersToPan ? 2 : 1
         scrollView.canCancelContentTouches = !requireTwoFingersToPan
+        if isDrawing {
+            scrollView.panGestureRecognizer.allowedTouchTypes = [
+                NSNumber(value: UITouch.TouchType.direct.rawValue),
+                NSNumber(value: UITouch.TouchType.indirectPointer.rawValue)
+            ]
+        } else {
+            scrollView.panGestureRecognizer.allowedTouchTypes = [
+                NSNumber(value: UITouch.TouchType.direct.rawValue),
+                NSNumber(value: UITouch.TouchType.pencil.rawValue),
+                NSNumber(value: UITouch.TouchType.indirectPointer.rawValue)
+            ]
+        }
 
         for container in mountedPages.values {
             configureToolState(for: container)

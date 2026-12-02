@@ -198,7 +198,7 @@ struct SettingsSheet: View {
             HStack {
                 Text("Version")
                 Spacer()
-                Text("2.3.0")
+                Text("2.3.1")
                     .foregroundStyle(.secondary)
             }
         }

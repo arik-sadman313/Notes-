@@ -313,6 +313,14 @@ final class CustomInkOverlayView: UIView, UIGestureRecognizerDelegate {
     private var revealerOrigin: CGPoint?
     private var revealerCurrent: CGPoint?
 
+    var hasActiveStroke: Bool {
+        activeTouch != nil
+    }
+
+    func hasRevealer(at point: CGPoint) -> Bool {
+        revealerIndex(at: point) != nil
+    }
+
     private lazy var longPressRecognizer: UILongPressGestureRecognizer = {
         let lp = UILongPressGestureRecognizer(target: self, action: #selector(handleLongPress(_:)))
         lp.minimumPressDuration = 0.55
@@ -419,13 +427,28 @@ final class CustomInkOverlayView: UIView, UIGestureRecognizerDelegate {
             return
         }
 
-        guard let touch = preferredDrawingTouch(from: touches, event: event) else {
-            cancelActiveGesture()
+        // If a stroke is already in progress, never let a palm or secondary finger wipe activePoints!
+        if let existing = activeTouch,
+           existing.phase != .ended,
+           existing.phase != .cancelled,
+           existing.window != nil {
+            if existing.type != .pencil, let pencil = touches.first(where: { $0.type == .pencil }) {
+                // Upgrade from accidental finger touch to Apple Pencil cleanly
+                cancelActiveGesture()
+                activeTouch = pencil
+                beginToolGesture(at: pencil.location(in: self))
+            }
             return
         }
-        let loc = touch.location(in: self)
-        activeTouch = touch
 
+        guard let touch = preferredDrawingTouch(from: touches, event: event) else {
+            return
+        }
+        activeTouch = touch
+        beginToolGesture(at: touch.location(in: self))
+    }
+
+    private func beginToolGesture(at loc: CGPoint) {
         if activeSlot.kind == .revealer {
             if let idx = revealerIndex(at: loc) {
                 revealers[idx].isRevealed.toggle()
@@ -458,10 +481,17 @@ final class CustomInkOverlayView: UIView, UIGestureRecognizerDelegate {
 
     override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent?) {
         guard let activeTouch else { return }
-        // If Apple Pencil isn't being used, cancel on 2+ simultaneous fingers for pinch/pan
+        // If Apple Pencil isn't being used, yield on 2+ simultaneous fingers for pinch/pan
         if activeTouch.type != .pencil {
-            let activeFingers = (event?.allTouches ?? touches).filter { $0.phase != .ended && $0.phase != .cancelled }
+            let activeFingers = (event?.allTouches ?? touches).filter {
+                $0.type != .pencil && $0.phase != .ended && $0.phase != .cancelled
+            }
             if activeFingers.count > 1 {
+                if let style = activeSlot.kind.customStrokeStyle, activePoints.count >= 6 {
+                    let committed = makeCommittedCustomStroke(style: style, rawPoints: activePoints, didHoldAtEnd: false)
+                    customStrokes.append(committed)
+                    onCustomStrokesChanged?(customStrokes)
+                }
                 cancelActiveGesture()
                 return
             }
@@ -508,7 +538,6 @@ final class CustomInkOverlayView: UIView, UIGestureRecognizerDelegate {
 
     override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) {
         guard let activeTouch, touches.contains(activeTouch) else {
-            cancelActiveGesture()
             return
         }
         let loc = activeTouch.location(in: self)
@@ -564,7 +593,7 @@ final class CustomInkOverlayView: UIView, UIGestureRecognizerDelegate {
     }
 
     override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) {
-        if let activeTouch, !touches.contains(activeTouch) {
+        guard let activeTouch, touches.contains(activeTouch) else {
             return
         }
         if let style = activeSlot.kind.customStrokeStyle, activePoints.count >= 4 {
@@ -1557,7 +1586,8 @@ final class PageContainerView: UIView, PKCanvasViewDelegate, UIGestureRecognizer
             customInkOverlay.isDrawModeActive = isDrawModeActive
             let useLasso = isDrawModeActive && (dockState.selectedSlot.kind == .lasso)
             lassoOverlay.isActive = useLasso
-            canvasView.isUserInteractionEnabled = isDrawModeActive && (dockState.selectedSlot.kind != .lasso)
+            let usePKCanvas = isDrawModeActive && dockState.selectedSlot.kind.isPencilKitTool && (dockState.selectedSlot.kind != .lasso)
+            canvasView.isUserInteractionEnabled = usePKCanvas
             if isDrawModeActive && !oldValue {
                 endEditing(true)
                 selectAnnotation(nil)
@@ -1895,7 +1925,8 @@ final class PageContainerView: UIView, PKCanvasViewDelegate, UIGestureRecognizer
         lassoOverlay.isActive = useLasso
         lassoOverlay.rectSelectionMode = state.lassoRectMode
         lassoOverlay.includesAnnotations = state.lassoIncludesAnnotations
-        canvasView.isUserInteractionEnabled = isDrawModeActive && (state.selectedSlot.kind != .lasso)
+        let usePKCanvas = isDrawModeActive && state.selectedSlot.kind.isPencilKitTool && (state.selectedSlot.kind != .lasso)
+        canvasView.isUserInteractionEnabled = usePKCanvas
 
         if state.selectedSlot.kind.isPencilKitTool && state.selectedSlot.kind != .lasso {
             canvasView.tool = makePKTool(from: state.selectedSlot)
