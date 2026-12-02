@@ -200,6 +200,13 @@ final class PassiveStrokeTrackerRecognizer: UIGestureRecognizer {
     private var anchorPoint: CGPoint?
     private var lastMovedTimestamp: TimeInterval = 0
 
+    func resetTracking() {
+        trackedTouch = nil
+        trackedPoints.removeAll()
+        anchorPoint = nil
+        didHoldAtEnd = false
+    }
+
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
         if let existing = trackedTouch, existing.phase != .ended, existing.phase != .cancelled {
             return
@@ -1594,6 +1601,20 @@ final class AnnotationTextBoxView: UIView, UITextViewDelegate {
     }
 }
 
+// MARK: - Isolated Undo PKCanvasView
+
+final class IsolatedPKCanvasView: PKCanvasView {
+    private let localUndoManager = UndoManager()
+
+    override var undoManager: UndoManager? {
+        localUndoManager
+    }
+
+    func clearUndoHistory() {
+        localUndoManager.removeAllActions()
+    }
+}
+
 // MARK: - Complete Single Page Canvas Container
 
 final class PageContainerView: UIView, PKCanvasViewDelegate, UIGestureRecognizerDelegate, LassoOverlayHost {
@@ -1606,7 +1627,7 @@ final class PageContainerView: UIView, PKCanvasViewDelegate, UIGestureRecognizer
     private var tiledPDFView: TiledPDFPageUIView?
     private var rightMarginView: RightNoteMarginUIView?
 
-    let canvasView = PKCanvasView()
+    private(set) var canvasView = IsolatedPKCanvasView()
     private let customInkOverlay = CustomInkOverlayView()
     private let annotationLayer = PassThroughAnnotationView()
     let lassoOverlay = LassoOverlayView()
@@ -1618,6 +1639,9 @@ final class PageContainerView: UIView, PKCanvasViewDelegate, UIGestureRecognizer
     private var selectedAnnotationID: UUID?
 
     private var dockState: ToolDockState
+    private var lastAppliedPKSlot: DockToolSlot?
+    private var allowsFingerDrawingSetting: Bool = true
+    private var isRulerActiveSetting: Bool = false
     private var isRestoringSnapshot = false
     private var isApplyingAutoShape = false
     private var lastDrawingSnapshot = PKDrawing()
@@ -1643,7 +1667,9 @@ final class PageContainerView: UIView, PKCanvasViewDelegate, UIGestureRecognizer
             let useLasso = isDrawModeActive && (dockState.selectedSlot.kind == .lasso)
             lassoOverlay.isActive = useLasso
             let usePKCanvas = isDrawModeActive && dockState.selectedSlot.kind.isPencilKitTool && (dockState.selectedSlot.kind != .lasso)
-            canvasView.isUserInteractionEnabled = usePKCanvas
+            if canvasView.isUserInteractionEnabled != usePKCanvas {
+                canvasView.isUserInteractionEnabled = usePKCanvas
+            }
             if isDrawModeActive && !oldValue {
                 endEditing(true)
                 selectAnnotation(nil)
@@ -1667,6 +1693,7 @@ final class PageContainerView: UIView, PKCanvasViewDelegate, UIGestureRecognizer
     var onTextBoxPlaced: (() -> Void)?
     var onSelectionChanged: ((SelectedAnnotationInfo?) -> Void)?
     var onLassoSelectionChanged: ((LassoSelectionInfo?) -> Void)?
+    var onCanvasViewReplaced: ((PKCanvasView, PKCanvasView) -> Void)?
 
     var canUndoPage: Bool { !undoStack.isEmpty }
     var canRedoPage: Bool { !redoStack.isEmpty }
@@ -1755,7 +1782,9 @@ final class PageContainerView: UIView, PKCanvasViewDelegate, UIGestureRecognizer
     private func restore(snapshot: PageSnapshot) {
         isRestoringSnapshot = true
         let restoredDrawing = (try? PKDrawing(data: snapshot.drawingData)) ?? PKDrawing()
-        canvasView.drawing = restoredDrawing
+        if canvasView.drawing.dataRepresentation() != snapshot.drawingData {
+            rebuildPKCanvasView(with: restoredDrawing)
+        }
         lastDrawingSnapshot = restoredDrawing
 
         page.customStrokes = snapshot.customStrokes
@@ -1832,13 +1861,7 @@ final class PageContainerView: UIView, PKCanvasViewDelegate, UIGestureRecognizer
     }
 
     private func setupCanvas(initialDrawing: PKDrawing) {
-        canvasView.frame = bounds
-        canvasView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-        canvasView.backgroundColor = .clear
-        canvasView.isOpaque = false
-        canvasView.delegate = self
-        canvasView.drawingPolicy = .anyInput
-        canvasView.drawing = initialDrawing
+        configurePKCanvasProperties(on: canvasView, drawing: initialDrawing)
         lastDrawingSnapshot = initialDrawing
 
         strokeTracker.delegate = self
@@ -1983,16 +2006,64 @@ final class PageContainerView: UIView, PKCanvasViewDelegate, UIGestureRecognizer
         lastCommittedSnapshot = currentSnapshot()
     }
 
+    private func configurePKCanvasProperties(on target: IsolatedPKCanvasView, drawing: PKDrawing) {
+        target.frame = bounds
+        target.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        target.backgroundColor = .clear
+        target.isOpaque = false
+        target.overrideUserInterfaceStyle = isDarkPaper ? .dark : .light
+        target.drawingPolicy = allowsFingerDrawingSetting ? .anyInput : .pencilOnly
+        target.isRulerActive = isRulerActiveSetting
+        let usePKCanvas = isDrawModeActive && dockState.selectedSlot.kind.isPencilKitTool && (dockState.selectedSlot.kind != .lasso)
+        target.isUserInteractionEnabled = usePKCanvas
+        if dockState.selectedSlot.kind.isPencilKitTool && dockState.selectedSlot.kind != .lasso {
+            target.tool = makePKTool(from: dockState.selectedSlot)
+        }
+        target.drawing = drawing
+        target.clearUndoHistory()
+        target.delegate = self
+    }
+
+    private func rebuildPKCanvasView(with drawing: PKDrawing) {
+        let oldCanvas = canvasView
+        let newCanvas = IsolatedPKCanvasView(frame: bounds)
+        configurePKCanvasProperties(on: newCanvas, drawing: drawing)
+
+        strokeTracker.resetTracking()
+        oldCanvas.removeGestureRecognizer(strokeTracker)
+        oldCanvas.delegate = nil
+        newCanvas.addGestureRecognizer(strokeTracker)
+
+        if oldCanvas.superview === self {
+            insertSubview(newCanvas, aboveSubview: oldCanvas)
+            oldCanvas.removeFromSuperview()
+        } else if customInkOverlay.superview === self {
+            insertSubview(newCanvas, belowSubview: customInkOverlay)
+        } else {
+            addSubview(newCanvas)
+        }
+
+        lastAppliedPKSlot = dockState.selectedSlot.kind.isPencilKitTool && dockState.selectedSlot.kind != .lasso
+            ? dockState.selectedSlot
+            : nil
+        canvasView = newCanvas
+        newCanvas.layoutIfNeeded()
+        onCanvasViewReplaced?(oldCanvas, newCanvas)
+    }
+
     func reloadDrawingFromDisk() {
         isRestoringSnapshot = true
         let loaded = store.loadDrawing(for: page, in: noteID)
-        canvasView.drawing = loaded
+        if canvasView.drawing.dataRepresentation() != loaded.dataRepresentation() {
+            rebuildPKCanvasView(with: loaded)
+        }
         lastDrawingSnapshot = loaded
         lastCommittedSnapshot = currentSnapshot()
         isRestoringSnapshot = false
     }
 
     func applyToolDockState(_ state: ToolDockState) {
+        let slotChanged = (lastAppliedPKSlot != state.selectedSlot)
         self.dockState = state
         customInkOverlay.activeSlot = state.selectedSlot
         customInkOverlay.autoShapeEnabled = state.autoShapeEnabled
@@ -2004,10 +2075,13 @@ final class PageContainerView: UIView, PKCanvasViewDelegate, UIGestureRecognizer
         lassoOverlay.rectSelectionMode = state.lassoRectMode
         lassoOverlay.includesAnnotations = state.lassoIncludesAnnotations
         let usePKCanvas = isDrawModeActive && state.selectedSlot.kind.isPencilKitTool && (state.selectedSlot.kind != .lasso)
-        canvasView.isUserInteractionEnabled = usePKCanvas
+        if canvasView.isUserInteractionEnabled != usePKCanvas {
+            canvasView.isUserInteractionEnabled = usePKCanvas
+        }
 
-        if state.selectedSlot.kind.isPencilKitTool && state.selectedSlot.kind != .lasso {
+        if state.selectedSlot.kind.isPencilKitTool && state.selectedSlot.kind != .lasso && slotChanged {
             canvasView.tool = makePKTool(from: state.selectedSlot)
+            lastAppliedPKSlot = state.selectedSlot
         }
     }
 
@@ -2040,13 +2114,20 @@ final class PageContainerView: UIView, PKCanvasViewDelegate, UIGestureRecognizer
     }
 
     func setAllowsFingerDrawing(_ allowed: Bool) {
-        canvasView.drawingPolicy = allowed ? .anyInput : .pencilOnly
+        allowsFingerDrawingSetting = allowed
+        let policy: PKCanvasViewDrawingPolicy = allowed ? .anyInput : .pencilOnly
+        if canvasView.drawingPolicy != policy {
+            canvasView.drawingPolicy = policy
+        }
         strokeTracker.allowsFingerInput = allowed
         customInkOverlay.allowsFingerDrawing = allowed
     }
 
     func setRulerActive(_ active: Bool) {
-        canvasView.isRulerActive = active
+        isRulerActiveSetting = active
+        if canvasView.isRulerActive != active {
+            canvasView.isRulerActive = active
+        }
     }
 
     func addImageAnnotation(filename: String, imageSize: CGSize) {
@@ -2130,7 +2211,7 @@ final class PageContainerView: UIView, PKCanvasViewDelegate, UIGestureRecognizer
     func clearAllContent() {
         let previous = lastCommittedSnapshot
         isRestoringSnapshot = true
-        canvasView.drawing = PKDrawing()
+        rebuildPKCanvasView(with: PKDrawing())
         lastDrawingSnapshot = PKDrawing()
         isRestoringSnapshot = false
 
@@ -2259,6 +2340,7 @@ final class PageContainerView: UIView, PKCanvasViewDelegate, UIGestureRecognizer
     }
 
     private func selectAnnotation(_ id: UUID?) {
+        let wasAlreadyNil = (selectedAnnotationID == nil && id == nil)
         selectedAnnotationID = id
         for (key, view) in imageViews { view.isSelected = (key == id) }
         for (key, view) in stampViews { view.isSelected = (key == id) }
@@ -2296,7 +2378,9 @@ final class PageContainerView: UIView, PKCanvasViewDelegate, UIGestureRecognizer
                 return
             }
         }
-        onSelectionChanged?(nil)
+        if !wasAlreadyNil {
+            onSelectionChanged?(nil)
+        }
     }
 
     func clearSelection() {
@@ -2425,13 +2509,24 @@ final class PageContainerView: UIView, PKCanvasViewDelegate, UIGestureRecognizer
             strokes[strokes.count - 1] = snappedStroke
 
             let preStrokeSnapshot = lastCommittedSnapshot
+            let snappedDrawing = PKDrawing(strokes: strokes)
             isApplyingAutoShape = true
-            canvasView.drawing = PKDrawing(strokes: strokes)
+            canvasView.drawing = snappedDrawing
+            canvasView.clearUndoHistory()
             isApplyingAutoShape = false
 
             lastDrawingSnapshot = canvasView.drawing
             pushUndoSnapshot(preStrokeSnapshot)
             onDrawingChanged?(canvasView.drawing)
+            let snappedData = snappedDrawing.dataRepresentation()
+            DispatchQueue.main.async { [weak self] in
+                guard let self,
+                      !self.strokeTracker.isTrackingTouch,
+                      self.canvasView.drawing.dataRepresentation() == snappedData else { return }
+                self.isRestoringSnapshot = true
+                self.rebuildPKCanvasView(with: snappedDrawing)
+                self.isRestoringSnapshot = false
+            }
             return
         }
 
@@ -2509,6 +2604,13 @@ final class PageContainerView: UIView, PKCanvasViewDelegate, UIGestureRecognizer
     }
 
     func lassoDidCommitTransform(previousSnapshot: PageSnapshot) {
+        let currentDrawing = canvasView.drawing
+        if currentDrawing.dataRepresentation() != previousSnapshot.drawingData {
+            isRestoringSnapshot = true
+            rebuildPKCanvasView(with: currentDrawing)
+            lastDrawingSnapshot = currentDrawing
+            isRestoringSnapshot = false
+        }
         pushUndoSnapshot(previousSnapshot)
         onDrawingChanged?(canvasView.drawing)
         onAnnotationsChanged?(page)
@@ -2598,8 +2700,9 @@ final class PageContainerView: UIView, PKCanvasViewDelegate, UIGestureRecognizer
 
         if !payload.pkStrokes.isEmpty {
             let shifted = PKDrawing(strokes: payload.pkStrokes).transformed(using: CGAffineTransform(translationX: dx, y: dy))
+            let merged = PKDrawing(strokes: canvasView.drawing.strokes + shifted.strokes)
             isRestoringSnapshot = true
-            canvasView.drawing = PKDrawing(strokes: canvasView.drawing.strokes + shifted.strokes)
+            rebuildPKCanvasView(with: merged)
             lastDrawingSnapshot = canvasView.drawing
             isRestoringSnapshot = false
         }

@@ -9,7 +9,8 @@ struct ScratchpadOverlayView: View {
     @Binding var isPresented: Bool
     var onInsertToPage: ((UIImage) -> Void)? = nil
 
-    @State private var canvasView = PKCanvasView()
+    @State private var canvasView: PKCanvasView = IsolatedPKCanvasView()
+    @State private var canvasResetID = UUID()
     @State private var selectedHex: String = "#1C1C1E"
     @State private var isDarkPaper: Bool = false
     @State private var isEraserActive: Bool = false
@@ -117,7 +118,10 @@ struct ScratchpadOverlayView: View {
                 }
 
                 Button {
-                    canvasView.drawing = PKDrawing()
+                    (canvasView as? IsolatedPKCanvasView)?.clearUndoHistory()
+                    canvasView.undoManager?.removeAllActions()
+                    canvasView = IsolatedPKCanvasView()
+                    canvasResetID = UUID()
                 } label: {
                     Image(systemName: "trash")
                         .font(.caption)
@@ -156,6 +160,7 @@ struct ScratchpadOverlayView: View {
                     isEraser: isEraserActive,
                     isDarkPaper: isDarkPaper
                 )
+                .id(canvasResetID)
             }
             .frame(height: 210)
             .clipShape(RoundedRectangle(cornerRadius: 10))
@@ -176,6 +181,10 @@ private struct ScratchpadCanvasRepresentable: UIViewRepresentable {
     let isEraser: Bool
     let isDarkPaper: Bool
 
+    func makeCoordinator() -> Coordinator {
+        Coordinator()
+    }
+
     func makeUIView(context: Context) -> PKCanvasView {
         canvasView.backgroundColor = .clear
         canvasView.isOpaque = false
@@ -187,14 +196,26 @@ private struct ScratchpadCanvasRepresentable: UIViewRepresentable {
         canvasView.drawingPolicy = .anyInput
         canvasView.overrideUserInterfaceStyle = isDarkPaper ? .dark : .light
         canvasView.tool = currentTool()
+        context.coordinator.lastToolKey = toolSignature()
         return canvasView
     }
 
     func updateUIView(_ uiView: PKCanvasView, context: Context) {
         uiView.isScrollEnabled = false
         uiView.drawingPolicy = .anyInput
-        uiView.overrideUserInterfaceStyle = isDarkPaper ? .dark : .light
-        uiView.tool = currentTool()
+        let targetStyle: UIUserInterfaceStyle = isDarkPaper ? .dark : .light
+        if uiView.overrideUserInterfaceStyle != targetStyle {
+            uiView.overrideUserInterfaceStyle = targetStyle
+        }
+        let key = toolSignature()
+        if context.coordinator.lastToolKey != key {
+            uiView.tool = currentTool()
+            context.coordinator.lastToolKey = key
+        }
+    }
+
+    private func toolSignature() -> String {
+        "\(isEraser)|\(penWidth)|\(inkColor.hexString)"
     }
 
     private func currentTool() -> PKTool {
@@ -202,6 +223,10 @@ private struct ScratchpadCanvasRepresentable: UIViewRepresentable {
             return PKEraserTool(.vector, width: max(12, penWidth * 4))
         }
         return PKInkingTool(.pen, color: inkColor, width: penWidth)
+    }
+
+    final class Coordinator {
+        var lastToolKey: String?
     }
 }
 

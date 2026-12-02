@@ -330,8 +330,11 @@ final class NotebookCanvasViewController: UIViewController, UIScrollViewDelegate
     private var isBottomDockVisible: Bool = true
     private var activePageIndex: Int = 0
     private var hasAppliedInitialZoom = false
+    private var hasAppliedInitialToolState = false
     private var pendingScrollToPageIndex: Int?
     private var isProgrammaticScroll = false
+    private var lastReportedCanUndo: Bool?
+    private var lastReportedCanRedo: Bool?
 
     private var pendingDrawings: [UUID: (NotePage, PKDrawing)] = [:]
     private var drawingSaveWorkItems: [UUID: DispatchWorkItem] = [:]
@@ -405,6 +408,8 @@ final class NotebookCanvasViewController: UIViewController, UIScrollViewDelegate
 
         setupSyncObservers()
         recalculateLayout(forceRemount: true)
+        applyToolStateToMountedPages()
+        hasAppliedInitialToolState = true
     }
 
     override func viewDidAppear(_ animated: Bool) {
@@ -524,6 +529,12 @@ final class NotebookCanvasViewController: UIViewController, UIScrollViewDelegate
         let pagesChanged = self.pages != pages
         let dockVisibilityChanged = (self.isBottomDockVisible != isBottomDockVisible) || (self.dockPosition != dockPosition)
         let zoomLockChanged = self.isZoomLocked != isZoomLocked
+        let toolStateChanged = !hasAppliedInitialToolState
+            || self.toolMode != toolMode
+            || self.allowsFingerDrawing != allowsFingerDrawing
+            || self.dockState != dockState
+            || self.isToolPickerVisible != isToolPickerVisible
+            || self.isRulerActive != isRulerActive
         let needPickerInit = dockState.useSystemToolPicker && toolPicker == nil
 
         self.toolMode = toolMode
@@ -554,7 +565,10 @@ final class NotebookCanvasViewController: UIViewController, UIScrollViewDelegate
             centerContentIfNeeded()
         }
 
-        applyToolStateToMountedPages()
+        if toolStateChanged || needPickerInit || dockState.useSystemToolPicker {
+            applyToolStateToMountedPages()
+            hasAppliedInitialToolState = true
+        }
         notifyUndoState()
     }
 
@@ -730,8 +744,23 @@ final class NotebookCanvasViewController: UIViewController, UIScrollViewDelegate
 
         container.onDidBecomeActive = { [weak self] in
             guard let self, let idx = self.pages.firstIndex(where: { $0.id == page.id }) else { return }
-            self.activePageIndex = idx
-            self.delegate?.canvasController(self, didChangeActivePage: idx)
+            if self.activePageIndex != idx {
+                self.activePageIndex = idx
+                self.delegate?.canvasController(self, didChangeActivePage: idx)
+            }
+        }
+
+        container.onCanvasViewReplaced = { [weak self, weak container] oldCanvas, newCanvas in
+            guard let self, let container, let toolPicker = self.toolPicker else { return }
+            toolPicker.setVisible(false, forFirstResponder: oldCanvas)
+            toolPicker.removeObserver(oldCanvas)
+            let isDrawing = (self.toolMode == .draw)
+            let shouldShowSystemPicker = isDrawing && self.isToolPickerVisible && self.dockState.useSystemToolPicker
+            toolPicker.setVisible(shouldShowSystemPicker, forFirstResponder: newCanvas)
+            toolPicker.addObserver(newCanvas)
+            if shouldShowSystemPicker && container.page.id == self.pages[safe: self.activePageIndex]?.id {
+                newCanvas.becomeFirstResponder()
+            }
         }
 
         configureToolState(for: container)
@@ -742,11 +771,19 @@ final class NotebookCanvasViewController: UIViewController, UIScrollViewDelegate
     private func configureToolState(for container: PageContainerView) {
         let isDrawing = (toolMode == .draw)
         let shouldShowSystemPicker = isDrawing && isToolPickerVisible && dockState.useSystemToolPicker
-        container.isDrawModeActive = isDrawing
-        container.isTextBoxCreationMode = (toolMode == .text)
+        if container.isDrawModeActive != isDrawing {
+            container.isDrawModeActive = isDrawing
+        }
+        let isText = (toolMode == .text)
+        if container.isTextBoxCreationMode != isText {
+            container.isTextBoxCreationMode = isText
+        }
         container.setAllowsFingerDrawing(allowsFingerDrawing)
         container.applyToolDockState(dockState)
-        container.canvasView.isUserInteractionEnabled = isDrawing && dockState.selectedSlot.kind.isPencilKitTool && (dockState.selectedSlot.kind != .lasso)
+        let usePKCanvas = isDrawing && dockState.selectedSlot.kind.isPencilKitTool && (dockState.selectedSlot.kind != .lasso)
+        if container.canvasView.isUserInteractionEnabled != usePKCanvas {
+            container.canvasView.isUserInteractionEnabled = usePKCanvas
+        }
         container.setRulerActive(isRulerActive)
 
         if let toolPicker {
@@ -1025,7 +1062,11 @@ final class NotebookCanvasViewController: UIViewController, UIScrollViewDelegate
             || (activeContainer?.canUndoPage ?? false)
         let canRedo = globalRedoPageIDs.contains(where: { mountedPages[$0]?.canRedoPage == true })
             || (activeContainer?.canRedoPage ?? false)
-        delegate?.canvasController(self, didUpdateUndoState: canUndo, canRedo: canRedo)
+        if lastReportedCanUndo != canUndo || lastReportedCanRedo != canRedo {
+            lastReportedCanUndo = canUndo
+            lastReportedCanRedo = canRedo
+            delegate?.canvasController(self, didUpdateUndoState: canUndo, canRedo: canRedo)
+        }
     }
 
     private func centerContentIfNeeded() {
