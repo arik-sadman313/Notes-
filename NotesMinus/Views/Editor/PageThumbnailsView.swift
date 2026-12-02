@@ -73,7 +73,11 @@ struct PageThumbnailsView: View {
                     }
                 }
                 .onMove { source, destination in
+                    let activeID = pages.indices.contains(activePageIndex) ? pages[activePageIndex].id : nil
                     pages.move(fromOffsets: source, toOffset: destination)
+                    if let activeID, let movedIdx = pages.firstIndex(where: { $0.id == activeID }) {
+                        activePageIndex = movedIdx
+                    }
                     store.savePages(pages, for: note.id)
                 }
                 .onDelete { offsets in
@@ -196,7 +200,7 @@ struct PageThumbnailsView: View {
             rightNoteMargin: source.rightNoteMargin
         )
         let drawing = store.loadDrawing(for: source, in: note.id)
-        store.saveDrawing(drawing, for: copy, in: note.id)
+        store.saveDrawing(drawing, for: copy, in: note.id, broadcast: false)
         pages.insert(copy, at: index + 1)
         store.savePages(pages, for: note.id)
     }
@@ -216,6 +220,10 @@ private struct PageThumbnailPreview: View {
 
     @State private var image: UIImage?
 
+    private var previewSignature: String {
+        "\(page.id)-\(page.pdfDarkFilter)-\(page.rightNoteMargin)-\(page.width)-\(page.height)-\(page.customStrokes.count)-\(page.images.count)-\(page.stamps.count)-\(page.textBoxes.count)"
+    }
+
     var body: some View {
         Group {
             if let image {
@@ -226,7 +234,7 @@ private struct PageThumbnailPreview: View {
                 Color(.systemBackground)
             }
         }
-        .task(id: page.id) {
+        .task(id: previewSignature) {
             image = renderPreview()
         }
     }
@@ -234,13 +242,15 @@ private struct PageThumbnailPreview: View {
     @MainActor
     private func renderPreview() -> UIImage {
         let thumbW: CGFloat = 128
-        let scale = thumbW / max(1, page.width)
-        let thumbSize = CGSize(width: thumbW, height: max(64, page.height * scale))
+        let totalSize = page.size
+        let scale = thumbW / max(1, totalSize.width)
+        let thumbSize = CGSize(width: thumbW, height: max(64, totalSize.height * scale))
         let renderer = UIGraphicsImageRenderer(size: thumbSize)
         return renderer.image { ctx in
             let cg = ctx.cgContext
             cg.scaleBy(x: scale, y: scale)
-            let rect = CGRect(origin: .zero, size: page.size)
+            let rect = CGRect(origin: .zero, size: totalSize)
+            let baseRect = CGRect(origin: .zero, size: page.baseContentSize)
             switch page.kind {
             case .note(let template, let theme):
                 PaperTemplateRenderer.draw(template: template, theme: theme, in: rect, context: cg)
@@ -249,11 +259,48 @@ private struct PageThumbnailPreview: View {
                 cg.fill(rect)
                 if let doc = store.pdfDocument(for: pdfFilename, in: noteID),
                    let pdfPage = doc.page(at: pageIndex) {
-                    PDFPageRenderer.draw(pdfPage: pdfPage, in: rect, context: cg)
+                    PDFPageRenderer.draw(pdfPage: pdfPage, in: baseRect, context: cg, darkFilter: page.pdfDarkFilter)
+                }
+                if page.rightNoteMargin > 0 {
+                    let marginRect = CGRect(x: page.width, y: 0, width: page.rightNoteMargin, height: page.height)
+                    PaperTemplateRenderer.drawRightNoteMargin(in: marginRect, context: cg)
                 }
             }
+
+            let isDarkPaper: Bool
+            switch page.kind {
+            case .note(_, let theme): isDarkPaper = theme.isDark
+            case .pdf: isDarkPaper = page.pdfDarkFilter
+            }
+
+            for imgAnn in page.images {
+                let url = store.imageURL(filename: imgAnn.filename, in: noteID)
+                if let uiImg = UIImage(contentsOfFile: url.path) {
+                    uiImg.draw(in: imgAnn.frame)
+                }
+            }
+            for stamp in page.stamps {
+                StampRenderer.draw(stamp, in: stamp.frame, context: cg, onDarkPaper: isDarkPaper)
+            }
+            for textBox in page.textBoxes {
+                if let bgHex = textBox.backgroundHex, !bgHex.isEmpty {
+                    let bgPath = UIBezierPath(roundedRect: textBox.frame, cornerRadius: 8)
+                    UIColor(hex: bgHex).withAlphaComponent(0.92).setFill()
+                    bgPath.fill()
+                }
+                let font: UIFont = textBox.isBold ? .boldSystemFont(ofSize: textBox.fontSize) : .systemFont(ofSize: textBox.fontSize)
+                let inkColor = (textBox.backgroundHex != nil && !(textBox.backgroundHex?.isEmpty ?? true))
+                    ? UIColor(hex: textBox.colorHex)
+                    : UIColor.adaptiveInk(hex: textBox.colorHex, onDarkPaper: isDarkPaper)
+                (textBox.text as NSString).draw(
+                    with: textBox.frame.insetBy(dx: 6, dy: 6),
+                    options: [.usesLineFragmentOrigin, .usesFontLeading],
+                    attributes: [.font: font, .foregroundColor: inkColor],
+                    context: nil
+                )
+            }
             for stroke in page.customStrokes {
-                CustomStrokeRenderer.draw(stroke, in: cg)
+                CustomStrokeRenderer.draw(stroke, in: cg, onDarkPaper: isDarkPaper)
             }
             let drawing = store.loadDrawing(for: page, in: noteID)
             if !drawing.bounds.isEmpty {

@@ -1,4 +1,5 @@
 import Foundation
+import UIKit
 import Network
 import Darwin
 
@@ -142,17 +143,28 @@ final class WiFiUploadServer: ObservableObject {
             }
 
             Task { @MainActor [weak self] in
-                guard let self, let store = self.store else { return }
+                guard let self, let store = self.store else {
+                    connection.cancel()
+                    return
+                }
                 let cleanName = (filename as NSString).lastPathComponent
                 let ext = (cleanName as NSString).pathExtension.lowercased()
-                let tempURL = FileManager.default.temporaryDirectory.appendingPathComponent(cleanName)
-                try? fileData.write(to: tempURL, options: .atomic)
+                let tempURL = FileManager.default.temporaryDirectory
+                    .appendingPathComponent("\(UUID().uuidString)_\(cleanName)")
+                var success = false
 
                 if ext == "pdf" {
-                    if store.importPDF(from: tempURL, folderID: self.targetFolderID) != nil {
-                        self.uploadedFilesLog.insert("Imported PDF: \(cleanName)", at: 0)
+                    do {
+                        try fileData.write(to: tempURL, options: .atomic)
+                        if store.importPDF(from: tempURL, folderID: self.targetFolderID) != nil {
+                            self.uploadedFilesLog.insert("Imported PDF: \(cleanName)", at: 0)
+                            success = true
+                        }
+                    } catch {
+                        success = false
                     }
-                } else {
+                    try? FileManager.default.removeItem(at: tempURL)
+                } else if let uiImage = UIImage(data: fileData) {
                     let note = store.createNote(
                         title: (cleanName as NSString).deletingPathExtension,
                         folderID: self.targetFolderID,
@@ -162,16 +174,33 @@ final class WiFiUploadServer: ObservableObject {
                     if let savedName = store.saveImageAsset(fileData, for: note.id) {
                         var pages = store.loadPages(for: note.id)
                         if !pages.isEmpty {
-                            pages[0].images.append(ImageAnnotation(filename: savedName, x: 40, y: 60, width: pages[0].width - 80, height: pages[0].height - 120))
+                            let maxW = pages[0].width - 80
+                            let maxH = pages[0].height - 120
+                            let imgAspect = max(0.15, uiImage.size.height / max(1, uiImage.size.width))
+                            var targetW = min(maxW, max(120, uiImage.size.width))
+                            var targetH = targetW * imgAspect
+                            if targetH > maxH {
+                                targetH = maxH
+                                targetW = targetH / imgAspect
+                            }
+                            let x = (pages[0].width - targetW) * 0.5
+                            let y = max(40, (pages[0].height - targetH) * 0.35)
+                            pages[0].images.append(ImageAnnotation(filename: savedName, x: x, y: y, width: targetW, height: targetH))
                             store.savePages(pages, for: note.id)
                         }
                         self.uploadedFilesLog.insert("Imported Image Note: \(cleanName)", at: 0)
+                        success = true
+                    } else {
+                        store.permanentlyDeleteNote(id: note.id)
                     }
                 }
-                try? FileManager.default.removeItem(at: tempURL)
-            }
 
-            sendResponse(status: "200 OK", contentType: "application/json", body: Data("{\"ok\":true}".utf8), on: connection)
+                if success {
+                    self.sendResponse(status: "200 OK", contentType: "application/json", body: Data("{\"ok\":true}".utf8), on: connection)
+                } else {
+                    self.sendResponse(status: "400 Bad Request", contentType: "application/json", body: Data("{\"ok\":false}".utf8), on: connection)
+                }
+            }
             return
         }
 

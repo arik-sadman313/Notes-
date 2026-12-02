@@ -53,6 +53,8 @@ struct LibraryView: View {
     @State private var pendingSetPasscodeForNote: NoteMetadata?
     @State private var newPasscodeText = ""
     @State private var passcodeErrorMessage: String?
+    @State private var pendingTrashActionNote: NoteMetadata?
+    @State private var showingEmptyTrashConfirm = false
 
     private let folderColors: [(name: String, hex: String)] = [
         ("Blue", "#007AFF"),
@@ -231,7 +233,7 @@ struct LibraryView: View {
                                             .contentShape(Rectangle())
                                             .onTapGesture {
                                                 if note.isTrashed {
-                                                    store.restoreFromTrash(id: note.id)
+                                                    pendingTrashActionNote = note
                                                 } else {
                                                     handleOpenNote(note)
                                                 }
@@ -263,7 +265,7 @@ struct LibraryView: View {
                                     store.restoreAllTrash()
                                 }
                                 Button("Empty Trash", role: .destructive) {
-                                    store.emptyTrash()
+                                    showingEmptyTrashConfirm = true
                                 }
                             }
                         }
@@ -491,6 +493,36 @@ struct LibraryView: View {
         } message: {
             Text(store.lastErrorMessage ?? "")
         }
+        .confirmationDialog(
+            pendingTrashActionNote?.title ?? "Trashed Document",
+            isPresented: Binding(
+                get: { pendingTrashActionNote != nil },
+                set: { if !$0 { pendingTrashActionNote = nil } }
+            ),
+            titleVisibility: .visible
+        ) {
+            if let trashed = pendingTrashActionNote {
+                Button("Restore Note") {
+                    store.restoreFromTrash(id: trashed.id)
+                    pendingTrashActionNote = nil
+                }
+                Button("Delete Forever", role: .destructive) {
+                    store.permanentlyDeleteNote(id: trashed.id)
+                    pendingTrashActionNote = nil
+                }
+            }
+            Button("Cancel", role: .cancel) {
+                pendingTrashActionNote = nil
+            }
+        }
+        .alert("Empty Trash?", isPresented: $showingEmptyTrashConfirm) {
+            Button("Delete All Forever", role: .destructive) {
+                store.emptyTrash()
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("This permanently deletes all \(store.trashCount) trashed item\(store.trashCount == 1 ? "" : "s"). This cannot be undone.")
+        }
         .onChange(of: navigationPath) { _, newPath in
             withAnimation(.easeInOut(duration: 0.2)) {
                 columnVisibility = newPath.isEmpty ? .automatic : .detailOnly
@@ -706,29 +738,31 @@ struct LibraryView: View {
             Label("Move to Folder", systemImage: "folder")
         }
 
-        Button {
-            _ = store.duplicateNote(id: note.id)
-        } label: {
-            Label("Duplicate", systemImage: "plus.square.on.square")
-        }
-
-        if note.documentKind == .notebook {
+        if !note.isLocked {
             Button {
-                let pages = store.loadPages(for: note.id)
-                if let url = PDFExporter.exportPDF(note: note, pages: pages, store: store) {
-                    activeSheet = .share(url)
-                }
+                _ = store.duplicateNote(id: note.id)
             } label: {
-                Label("Export PDF", systemImage: "square.and.arrow.up")
+                Label("Duplicate", systemImage: "plus.square.on.square")
             }
-        } else {
-            Button {
-                let root = store.loadMindMap(for: note.id)
-                if let url = PDFExporter.exportMindMapPDF(title: note.title, root: root) {
-                    activeSheet = .share(url)
+
+            if note.documentKind == .notebook {
+                Button {
+                    let pages = store.loadPages(for: note.id)
+                    if let url = PDFExporter.exportPDF(note: note, pages: pages, store: store) {
+                        activeSheet = .share(url)
+                    }
+                } label: {
+                    Label("Export PDF", systemImage: "square.and.arrow.up")
                 }
-            } label: {
-                Label("Export Mind Map PDF", systemImage: "square.and.arrow.up")
+            } else {
+                Button {
+                    let root = store.loadMindMap(for: note.id)
+                    if let url = PDFExporter.exportMindMapPDF(title: note.title, root: root) {
+                        activeSheet = .share(url)
+                    }
+                } label: {
+                    Label("Export Mind Map PDF", systemImage: "square.and.arrow.up")
+                }
             }
         }
 

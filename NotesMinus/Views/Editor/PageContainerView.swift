@@ -61,13 +61,24 @@ final class PassThroughAnnotationView: UIView {
             return nil
         }
         if isDrawModeActive {
+            if let touches = event?.allTouches,
+               touches.contains(where: { $0.type == .pencil && $0.phase != .ended && $0.phase != .cancelled }) {
+                return nil
+            }
+            // In Draw Mode, only direct taps on interactive buttons or selected handles (tag 9901) are handled here;
+            // body touches always pass through so images, diagrams, tables, and text boxes accept handwriting over them.
             var cursor: UIView? = hit
+            var isInteractiveControl = (hit is UIControl) || (hit.tag == 9901)
             while let view = cursor, view !== self {
+                if view is UIControl || view.tag == 9901 {
+                    isInteractiveControl = true
+                }
                 if let tv = view as? AnnotationTextBoxView, !tv.isSelected { return nil }
                 if let iv = view as? AnnotationImageView, !iv.isSelected { return nil }
                 if let sv = view as? AnnotationStampView, !sv.isSelected { return nil }
                 cursor = view.superview
             }
+            return isInteractiveControl ? hit : nil
         }
         return hit
     }
@@ -213,7 +224,7 @@ final class PassiveStrokeTrackerRecognizer: UIGestureRecognizer {
         }
 
         let all = event.allTouches ?? touches
-        let pencilTouch = all.first(where: { $0.type == .pencil })
+        let pencilTouch = all.first(where: { $0.type == .pencil && $0.phase != .ended && $0.phase != .cancelled })
         let chosen: UITouch?
         if let pencilTouch {
             chosen = pencilTouch
@@ -314,7 +325,13 @@ final class CustomInkOverlayView: UIView, UIGestureRecognizerDelegate {
     var customStrokes: [CustomStrokeAnnotation] = [] { didSet { setNeedsDisplay() } }
     var revealers: [RevealerAnnotation] = [] { didSet { setNeedsDisplay() } }
 
-    var activeSlot: DockToolSlot = DockToolSlot.defaultSlots()[0]
+    var activeSlot: DockToolSlot = DockToolSlot.defaultSlots()[0] {
+        didSet {
+            if activeSlot.kind != oldValue.kind && activeTouch != nil {
+                cancelActiveGesture()
+            }
+        }
+    }
     var autoShapeEnabled: Bool = true
     var vanishDuration: Double = 2.0
     var allowsFingerDrawing: Bool = true
@@ -323,6 +340,7 @@ final class CustomInkOverlayView: UIView, UIGestureRecognizerDelegate {
 
     var onCustomStrokesChanged: (([CustomStrokeAnnotation]) -> Void)?
     var onRevealersChanged: (([RevealerAnnotation]) -> Void)?
+    var onDidBeginStroke: (() -> Void)?
 
     private var activePoints: [CGPoint] = []
     private var activeTouch: UITouch?
@@ -407,7 +425,7 @@ final class CustomInkOverlayView: UIView, UIGestureRecognizerDelegate {
 
     private func preferredDrawingTouch(from touches: Set<UITouch>, event: UIEvent?) -> UITouch? {
         let all = event?.allTouches ?? touches
-        if let pencil = all.first(where: { $0.type == .pencil }) {
+        if let pencil = all.first(where: { $0.type == .pencil && $0.phase != .ended && $0.phase != .cancelled }) {
             return pencil
         }
         // Only treat multi-finger non-pencil touches as a pinch/pan cancellation
@@ -465,6 +483,7 @@ final class CustomInkOverlayView: UIView, UIGestureRecognizerDelegate {
     }
 
     private func beginToolGesture(at loc: CGPoint) {
+        onDidBeginStroke?()
         if activeSlot.kind == .revealer {
             if let idx = revealerIndex(at: loc) {
                 revealers[idx].isRevealed.toggle()
@@ -535,7 +554,9 @@ final class CustomInkOverlayView: UIView, UIGestureRecognizerDelegate {
             let coalesced = event?.coalescedTouches(for: activeTouch) ?? [activeTouch]
             for item in coalesced {
                 let p = item.location(in: self)
-                if let last = activePoints.last, hypot(p.x - last.x, p.y - last.y) >= 1.5 {
+                if activePoints.isEmpty {
+                    activePoints.append(p)
+                } else if let last = activePoints.last, hypot(p.x - last.x, p.y - last.y) >= 1.5 {
                     activePoints.append(p)
                 }
                 if let anchor = holdAnchorPoint {
@@ -891,8 +912,10 @@ final class AnnotationStampView: UIView {
     }
 
     override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
-        let expansion: CGFloat = isSelected ? -20 : -6
-        return bounds.insetBy(dx: expansion, dy: expansion).contains(point)
+        if bounds.contains(point) { return true }
+        guard isSelected else { return false }
+        return resizeHandle.frame.insetBy(dx: -8, dy: -8).contains(point)
+            || deleteButton.frame.insetBy(dx: -8, dy: -8).contains(point)
     }
 
     private func setupUI() {
@@ -907,6 +930,7 @@ final class AnnotationStampView: UIView {
         borderLayer.lineDashPattern = [5, 3]
         layer.addSublayer(borderLayer)
 
+        resizeHandle.tag = 9901
         resizeHandle.frame = CGRect(x: bounds.width - 12, y: bounds.height - 12, width: 24, height: 24)
         resizeHandle.backgroundColor = .systemBlue
         resizeHandle.layer.cornerRadius = 12
@@ -1062,8 +1086,10 @@ final class AnnotationImageView: UIView {
     }
 
     override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
-        let expansion: CGFloat = isSelected ? -20 : -6
-        return bounds.insetBy(dx: expansion, dy: expansion).contains(point)
+        if bounds.contains(point) { return true }
+        guard isSelected else { return false }
+        return resizeHandle.frame.insetBy(dx: -8, dy: -8).contains(point)
+            || deleteButton.frame.insetBy(dx: -8, dy: -8).contains(point)
     }
 
     private func setupUI(image: UIImage?) {
@@ -1080,6 +1106,7 @@ final class AnnotationImageView: UIView {
         borderLayer.lineDashPattern = [5, 3]
         layer.addSublayer(borderLayer)
 
+        resizeHandle.tag = 9901
         resizeHandle.frame = CGRect(x: bounds.width - 12, y: bounds.height - 12, width: 24, height: 24)
         resizeHandle.backgroundColor = .systemBlue
         resizeHandle.layer.cornerRadius = 12
@@ -1225,8 +1252,11 @@ final class AnnotationTextBoxView: UIView, UITextViewDelegate {
     }
 
     override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
-        let expansion: CGFloat = isSelected ? -20 : -6
-        return bounds.insetBy(dx: expansion, dy: expansion).contains(point)
+        if bounds.contains(point) { return true }
+        guard isSelected else { return false }
+        return dragHandle.frame.insetBy(dx: -8, dy: -8).contains(point)
+            || resizeHandle.frame.insetBy(dx: -8, dy: -8).contains(point)
+            || deleteButton.frame.insetBy(dx: -8, dy: -8).contains(point)
     }
 
     private func setupUI() {
@@ -1254,6 +1284,7 @@ final class AnnotationTextBoxView: UIView, UITextViewDelegate {
         borderLayer.lineDashPattern = [5, 3]
         layer.addSublayer(borderLayer)
 
+        dragHandle.tag = 9901
         dragHandle.frame = CGRect(x: bounds.midX - 24, y: -14, width: 48, height: 18)
         dragHandle.backgroundColor = .systemBlue
         dragHandle.layer.cornerRadius = 9
@@ -1266,6 +1297,7 @@ final class AnnotationTextBoxView: UIView, UITextViewDelegate {
         dragHandle.addSubview(gripLabel)
         addSubview(dragHandle)
 
+        resizeHandle.tag = 9901
         resizeHandle.frame = CGRect(x: bounds.width - 12, y: bounds.height - 12, width: 24, height: 24)
         resizeHandle.backgroundColor = .systemBlue
         resizeHandle.layer.cornerRadius = 12
@@ -1739,6 +1771,16 @@ final class PageContainerView: UIView, PKCanvasViewDelegate, UIGestureRecognizer
         fatalError("init(coder:) has not been implemented")
     }
 
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        backgroundContainer.frame = bounds
+        canvasView.frame = bounds
+        canvasView.contentSize = bounds.size
+        customInkOverlay.frame = bounds
+        annotationLayer.frame = bounds
+        lassoOverlay.frame = bounds
+    }
+
     private func currentSnapshot() -> PageSnapshot {
         PageSnapshot(
             drawing: canvasView.drawing,
@@ -1913,6 +1955,11 @@ final class PageContainerView: UIView, PKCanvasViewDelegate, UIGestureRecognizer
         customInkOverlay.revealers = page.revealers
         customInkOverlay.onDarkPaper = isDarkPaper
 
+        customInkOverlay.onDidBeginStroke = { [weak self] in
+            self?.onDidBecomeActive?()
+            self?.selectAnnotation(nil)
+        }
+
         customInkOverlay.onCustomStrokesChanged = { [weak self] updated in
             guard let self else { return }
             let previous = self.lastCommittedSnapshot
@@ -1995,6 +2042,9 @@ final class PageContainerView: UIView, PKCanvasViewDelegate, UIGestureRecognizer
         if kindChanged {
             frame.size = updated.size
             rebuildBackground()
+            setNeedsLayout()
+            layoutIfNeeded()
+            customInkOverlay.setNeedsDisplay()
         }
         if oldCustom != updated.customStrokes || oldRevealers != updated.revealers {
             customInkOverlay.customStrokes = updated.customStrokes
@@ -2011,6 +2061,15 @@ final class PageContainerView: UIView, PKCanvasViewDelegate, UIGestureRecognizer
         target.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         target.backgroundColor = .clear
         target.isOpaque = false
+        target.isScrollEnabled = false
+        target.bounces = false
+        target.bouncesZoom = false
+        target.alwaysBounceVertical = false
+        target.alwaysBounceHorizontal = false
+        target.contentInsetAdjustmentBehavior = .never
+        target.delaysContentTouches = false
+        target.canCancelContentTouches = false
+        target.contentSize = bounds.size
         target.overrideUserInterfaceStyle = isDarkPaper ? .dark : .light
         target.drawingPolicy = allowsFingerDrawingSetting ? .anyInput : .pencilOnly
         target.isRulerActive = isRulerActiveSetting

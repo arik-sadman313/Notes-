@@ -262,7 +262,7 @@ final class CanvasScrollView: UIScrollView {
     override func touchesShouldCancel(in view: UIView) -> Bool {
         var cursor: UIView? = view
         while let v = cursor, v !== self {
-            if v is UIControl || v is AnnotationStampView || v is AnnotationImageView || v is AnnotationTextBoxView || v is LassoOverlayView || v is CustomInkOverlayView {
+            if v is UIControl || v is PKCanvasView || v is AnnotationStampView || v is AnnotationImageView || v is AnnotationTextBoxView || v is LassoOverlayView || v is CustomInkOverlayView {
                 return false
             }
             cursor = v.superview
@@ -429,6 +429,9 @@ final class NotebookCanvasViewController: UIViewController, UIScrollViewDelegate
     override func viewWillDisappear(_ animated: Bool) {
         super.viewWillDisappear(animated)
         flushAllPendingDrawings()
+        if let first = pages.first {
+            store.generateThumbnailNow(for: noteID, firstPage: first)
+        }
     }
 
     override func viewDidLayoutSubviews() {
@@ -1075,7 +1078,7 @@ final class NotebookCanvasViewController: UIViewController, UIScrollViewDelegate
         let offsetX = max((scrollView.bounds.width - scaledW) * 0.5, 0)
         let offsetY = max((scrollView.bounds.height - scaledH) * 0.5, 16)
 
-        var topInset: CGFloat = offsetY
+        var topInset: CGFloat = max(offsetY, 44)
         var bottomInset: CGFloat = max(offsetY, 28)
         var leftInset: CGFloat = offsetX
         var rightInset: CGFloat = offsetX
@@ -1085,7 +1088,7 @@ final class NotebookCanvasViewController: UIViewController, UIScrollViewDelegate
             case .bottom:
                 bottomInset = max(offsetY, 132)
             case .top:
-                topInset = max(offsetY, 128)
+                topInset = max(offsetY, 132)
             case .left:
                 leftInset = max(offsetX, 124)
             case .right:

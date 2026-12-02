@@ -432,8 +432,9 @@ struct NoteEditorView: View {
             audioManager.stopRecording()
             audioManager.stopPlayback()
             if let first = pages.first {
-                store.refreshThumbnail(for: noteID, firstPage: first)
+                store.generateThumbnailNow(for: noteID, firstPage: first)
             }
+            store.flushIndexNowIfNeeded()
         }
         .onChange(of: dockState) { _, newValue in
             Self.saveDockState(newValue)
@@ -1660,6 +1661,7 @@ private struct LassoActionBar: View {
             .padding(.horizontal, 14)
             .padding(.vertical, 8)
         }
+        .fixedSize(horizontal: false, vertical: true)
         .frame(maxWidth: 780)
         .background(.ultraThickMaterial, in: Capsule())
         .overlay(Capsule().stroke(Color.primary.opacity(0.18), lineWidth: 1))

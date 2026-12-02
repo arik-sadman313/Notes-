@@ -207,6 +207,7 @@ struct FloatingToolDock: View {
             .padding(.horizontal, 14)
             .padding(.vertical, 6)
         }
+        .fixedSize(horizontal: false, vertical: true)
         .background(.ultraThickMaterial, in: Capsule())
         .overlay(Capsule().stroke(Color.primary.opacity(0.16), lineWidth: 1))
         .shadow(color: .black.opacity(0.14), radius: 8, y: 2)
@@ -236,6 +237,7 @@ struct FloatingToolDock: View {
                 }
                 .padding(.horizontal, 6)
             }
+            .fixedSize(horizontal: false, vertical: true)
 
             Divider()
                 .frame(height: 28)
@@ -297,6 +299,7 @@ struct FloatingToolDock: View {
                     }
                     .padding(.vertical, 4)
                 }
+                .fixedSize(horizontal: true, vertical: false)
                 .frame(maxHeight: 420)
 
                 Divider()

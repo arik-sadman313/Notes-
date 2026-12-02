@@ -20,7 +20,9 @@ final class LibraryStore: ObservableObject {
     private let fileManager = FileManager.default
     private var pendingThumbnailTasks: [UUID: Task<Void, Never>] = [:]
     private var pendingIndexSaveTask: Task<Void, Never>?
+    private var lastPublishedDrawingModified: [UUID: Date] = [:]
     private var pdfDocCache: [String: PDFDocument] = [:]
+    private var lifecycleObservers: [NSObjectProtocol] = []
 
     private let encoder: JSONEncoder = {
         let enc = JSONEncoder()
@@ -55,6 +57,20 @@ final class LibraryStore: ObservableObject {
         ensureDirectories()
         loadIndex()
         loadFlashcardDecks()
+        for name in [UIApplication.willResignActiveNotification, UIApplication.didEnterBackgroundNotification] {
+            let obs = NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                Task { @MainActor [weak self] in
+                    self?.flushIndexNowIfNeeded()
+                }
+            }
+            lifecycleObservers.append(obs)
+        }
+    }
+
+    deinit {
+        for obs in lifecycleObservers {
+            NotificationCenter.default.removeObserver(obs)
+        }
     }
 
     // MARK: - Directory & Persistence
@@ -123,6 +139,12 @@ final class LibraryStore: ObservableObject {
             try? await Task.sleep(nanoseconds: 1_000_000_000)
             guard !Task.isCancelled, let self else { return }
             self.saveIndexNow()
+        }
+    }
+
+    func flushIndexNowIfNeeded() {
+        if pendingIndexSaveTask != nil {
+            saveIndexNow()
         }
     }
 
@@ -589,8 +611,12 @@ final class LibraryStore: ObservableObject {
         let url = notebookDirectory(for: noteID).appendingPathComponent(page.drawingFilename)
         do {
             try drawing.dataRepresentation().write(to: url, options: .atomic)
-            if let idx = index.notes.firstIndex(where: { $0.id == noteID }) {
-                index.notes[idx].modifiedAt = Date()
+            let now = Date()
+            if let last = lastPublishedDrawingModified[noteID], now.timeIntervalSince(last) < 20 {
+                // Skip frequent @Published index updates mid-session so SwiftUI doesn't re-render the active canvas after every stroke
+            } else if let idx = index.notes.firstIndex(where: { $0.id == noteID }) {
+                lastPublishedDrawingModified[noteID] = now
+                index.notes[idx].modifiedAt = now
                 scheduleIndexSave()
             }
             if broadcast {
@@ -681,6 +707,18 @@ final class LibraryStore: ObservableObject {
         scheduleThumbnailRefresh(for: noteID, firstPage: firstPage)
     }
 
+    func generateThumbnailNow(for noteID: UUID, firstPage: NotePage) {
+        pendingThumbnailTasks[noteID]?.cancel()
+        pendingThumbnailTasks.removeValue(forKey: noteID)
+        generateThumbnail(for: noteID, firstPage: firstPage)
+        let now = Date()
+        if let idx = index.notes.firstIndex(where: { $0.id == noteID }) {
+            lastPublishedDrawingModified[noteID] = now
+            index.notes[idx].modifiedAt = now
+            saveIndexNow()
+        }
+    }
+
     private func scheduleThumbnailRefresh(for noteID: UUID, firstPage: NotePage) {
         pendingThumbnailTasks[noteID]?.cancel()
         pendingThumbnailTasks[noteID] = Task { [weak self] in
@@ -750,8 +788,40 @@ final class LibraryStore: ObservableObject {
             case .pdf: isDarkPaper = firstPage.pdfDarkFilter
             }
 
+            for imgAnn in firstPage.images {
+                let url = imageURL(filename: imgAnn.filename, in: noteID)
+                if let uiImg = UIImage(contentsOfFile: url.path) {
+                    uiImg.draw(in: imgAnn.frame)
+                }
+            }
+
             for stamp in firstPage.stamps {
                 StampRenderer.draw(stamp, in: stamp.frame, context: cg, onDarkPaper: isDarkPaper)
+            }
+
+            for textBox in firstPage.textBoxes {
+                if let bgHex = textBox.backgroundHex, !bgHex.isEmpty {
+                    let bgPath = UIBezierPath(roundedRect: textBox.frame, cornerRadius: 8)
+                    UIColor(hex: bgHex).withAlphaComponent(0.92).setFill()
+                    bgPath.fill()
+                }
+                let font: UIFont = textBox.isBold
+                    ? .boldSystemFont(ofSize: textBox.fontSize)
+                    : .systemFont(ofSize: textBox.fontSize)
+                let inkColor: UIColor = (textBox.backgroundHex != nil && !(textBox.backgroundHex?.isEmpty ?? true))
+                    ? UIColor(hex: textBox.colorHex)
+                    : UIColor.adaptiveInk(hex: textBox.colorHex, onDarkPaper: isDarkPaper)
+                let attrs: [NSAttributedString.Key: Any] = [
+                    .font: font,
+                    .foregroundColor: inkColor
+                ]
+                let insetFrame = textBox.frame.insetBy(dx: 6, dy: 6)
+                (textBox.text as NSString).draw(
+                    with: insetFrame,
+                    options: [.usesLineFragmentOrigin, .usesFontLeading],
+                    attributes: attrs,
+                    context: nil
+                )
             }
 
             for stroke in firstPage.customStrokes {
