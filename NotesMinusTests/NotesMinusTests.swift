@@ -278,4 +278,64 @@ final class NotesMinusTests: XCTestCase {
                           "Zoomed Laser hitTest at \(pt) failed (returned \(String(describing: hit)))")
         }
     }
+
+    func testAnnotationLayerSitsBelowInkLayersAndTextBoxesAvoidDarkOnDarkInDarkMode() {
+        let store = LibraryStore()
+        let note = store.createNote(title: "UnitTest_ZOrderAndText", template: .lined, theme: .white)
+        defer { store.permanentlyDeleteNote(id: note.id) }
+
+        let page = store.loadPages(for: note.id)[0]
+        let container = PageContainerView(page: page, noteID: note.id, store: store, dockState: ToolDockState())
+        container.overrideUserInterfaceStyle = .dark // Simulate system Dark Mode on White paper
+        container.frame = CGRect(origin: .zero, size: page.size)
+        container.layoutIfNeeded()
+
+        func verifyLayerOrder() {
+            let subs = container.subviews
+            guard let annIdx = subs.firstIndex(of: container.annotationLayer),
+                  let pkIdx = subs.firstIndex(of: container.canvasView),
+                  let customIdx = subs.firstIndex(of: container.customInkOverlay),
+                  let lassoIdx = subs.firstIndex(of: container.lassoOverlay) else {
+                XCTFail("Missing expected PageContainerView subviews")
+                return
+            }
+            XCTAssertLessThan(annIdx, pkIdx, "annotationLayer must sit BELOW PKCanvasView so ink draws visibly on images/sticky notes")
+            XCTAssertLessThan(pkIdx, customIdx, "PKCanvasView must sit below customInkOverlay")
+            XCTAssertLessThan(customIdx, lassoIdx, "lassoOverlay must sit on top of all layers")
+        }
+
+        verifyLayerOrder()
+
+        // Verify undo rebuild preserves ink-above-annotations z-order
+        container.canvasView.drawing = PKDrawing(strokes: [makeSamplePKStroke(startX: 120, y: 200)])
+        container.canvasViewDrawingDidChange(container.canvasView)
+        XCTAssertTrue(container.undoPage())
+        verifyLayerOrder()
+
+        // Add plain text box in Dark Mode on White paper: must stay light-surfaced & readable (no black-on-black)
+        container.addTextBoxAtCenter(stickyFillHex: nil)
+        container.layoutIfNeeded()
+        guard let txtView = container.annotationLayer.subviews.compactMap({ $0 as? AnnotationTextBoxView }).first else {
+            XCTFail("Expected AnnotationTextBoxView")
+            return
+        }
+        XCTAssertEqual(txtView.overrideUserInterfaceStyle, .light, "Plain text box on white paper must keep light appearance in Dark Mode")
+        if let bg = txtView.backgroundColor {
+            var white: CGFloat = 0, alpha: CGFloat = 0
+            bg.getWhite(&white, alpha: &alpha)
+            XCTAssertGreaterThan(white, 0.85, "Selected light-paper text box surface must remain bright")
+        }
+
+        // Switching to Draw mode clears selection and allows ink directly over annotation center; Pan mode hits annotation
+        container.isDrawModeActive = true
+        let center = CGPoint(x: txtView.frame.midX, y: txtView.frame.midY)
+        let drawHit = container.hitTest(center, with: nil)
+        XCTAssertTrue(drawHit === container.canvasView || drawHit?.isDescendant(of: container.canvasView) == true,
+                      "Draw mode must route touches over annotations to canvasView above them")
+
+        container.isDrawModeActive = false
+        let panHit = container.hitTest(center, with: nil)
+        XCTAssertTrue(panHit === txtView || panHit?.isDescendant(of: txtView) == true,
+                      "Pan mode must pass through inactive ink overlays to select annotations underneath")
+    }
 }

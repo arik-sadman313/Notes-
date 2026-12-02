@@ -1423,14 +1423,19 @@ final class AnnotationTextBoxView: UIView, UITextViewDelegate {
     }
 
     private func applyStyling() {
+        let hasStickyFill = (model.backgroundHex != nil && !(model.backgroundHex?.isEmpty ?? true))
+        let effectiveDark = onDarkPaper && !hasStickyFill
+        overrideUserInterfaceStyle = effectiveDark ? .dark : .light
         textView.font = UIFont.systemFont(
             ofSize: model.fontSize,
             weight: model.isBold ? .bold : .regular
         )
-        let effectiveDark = onDarkPaper && (model.backgroundHex == nil || model.backgroundHex?.isEmpty == true)
         textView.textColor = UIColor.adaptiveInk(hex: model.colorHex, onDarkPaper: effectiveDark)
         boldButton?.backgroundColor = model.isBold ? UIColor.systemBlue.withAlphaComponent(0.22) : UIColor.secondarySystemBackground
-        placeholderLabel.isHidden = !textView.text.isEmpty
+        placeholderLabel.textColor = effectiveDark
+            ? UIColor.white.withAlphaComponent(0.45)
+            : UIColor.black.withAlphaComponent(0.42)
+        placeholderLabel.isHidden = !textView.text.isEmpty || !isSelected
         updateBackgroundAppearance()
     }
 
@@ -1442,13 +1447,18 @@ final class AnnotationTextBoxView: UIView, UITextViewDelegate {
 
     private func updateBackgroundAppearance() {
         if let bgHex = model.backgroundHex, !bgHex.isEmpty {
-            backgroundColor = UIColor(hex: bgHex).withAlphaComponent(0.94)
+            backgroundColor = UIColor(hex: bgHex).withAlphaComponent(0.95)
+            layer.borderWidth = isSelected ? 0 : 0.75
+            layer.borderColor = UIColor.black.withAlphaComponent(0.10).cgColor
             layer.shadowColor = UIColor.black.cgColor
             layer.shadowOpacity = 0.08
             layer.shadowRadius = 4
             layer.shadowOffset = CGSize(width: 0, height: 2)
         } else {
-            backgroundColor = isSelected ? UIColor.systemBackground.withAlphaComponent(0.86) : .clear
+            backgroundColor = isSelected
+                ? (onDarkPaper ? UIColor(white: 0.14, alpha: 0.90) : UIColor(white: 0.99, alpha: 0.94))
+                : .clear
+            layer.borderWidth = 0
             layer.shadowOpacity = 0
         }
     }
@@ -1498,6 +1508,7 @@ final class AnnotationTextBoxView: UIView, UITextViewDelegate {
         dragHandle.isHidden = !isSelected
         resizeHandle.isHidden = !isSelected
         deleteButton.isHidden = !isSelected
+        placeholderLabel.isHidden = !textView.text.isEmpty || !isSelected
         if !isSelected && textView.isFirstResponder {
             textView.resignFirstResponder()
         }
@@ -1553,6 +1564,7 @@ final class AnnotationTextBoxView: UIView, UITextViewDelegate {
         }
         applyStyling()
         onCommitChange?(model, before)
+        onSelect?(model.id)
         beforeEditModel = model
     }
 
@@ -1766,9 +1778,9 @@ final class PageContainerView: UIView, PKCanvasViewDelegate, UIGestureRecognizer
         layer.shadowOffset = CGSize(width: 0, height: 3)
 
         rebuildBackground()
+        setupAnnotationLayer()
         setupCanvas(initialDrawing: initialDrawing)
         setupCustomInkOverlay()
-        setupAnnotationLayer()
         setupLassoOverlay()
         rebuildAnnotations()
         applyToolDockState(dockState)
@@ -2105,6 +2117,8 @@ final class PageContainerView: UIView, PKCanvasViewDelegate, UIGestureRecognizer
             oldCanvas.removeFromSuperview()
         } else if customInkOverlay.superview === self {
             insertSubview(newCanvas, belowSubview: customInkOverlay)
+        } else if annotationLayer.superview === self {
+            insertSubview(newCanvas, aboveSubview: annotationLayer)
         } else {
             addSubview(newCanvas)
         }
@@ -2731,13 +2745,17 @@ final class PageContainerView: UIView, PKCanvasViewDelegate, UIGestureRecognizer
                 }
             }
 
+            cg.saveGState()
+            cg.translateBy(x: -clampedRect.origin.x, y: -clampedRect.origin.y)
+            annotationLayer.layer.render(in: cg)
+            cg.restoreGState()
+
             let pkImg = canvasView.drawing.image(from: clampedRect, scale: 2.0)
             pkImg.draw(in: CGRect(origin: .zero, size: clampedRect.size))
 
             cg.saveGState()
             cg.translateBy(x: -clampedRect.origin.x, y: -clampedRect.origin.y)
             customInkOverlay.layer.render(in: cg)
-            annotationLayer.layer.render(in: cg)
             cg.restoreGState()
 
             if clipPath != nil {

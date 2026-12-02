@@ -283,4 +283,69 @@ final class NotesMinusUITests: XCTestCase {
 
         captureScreenshot(named: "08_landscape_right_edge_after_tools")
     }
+
+    func testDrawOverStickyNoteAndLeftRailAutoScroll() {
+        openNewNotebook()
+
+        // Insert a Sticky Note via More menu
+        let moreMenu = app.buttons["editor.moreMenu"].firstMatch
+        XCTAssertTrue(moreMenu.waitForExistence(timeout: 5))
+        moreMenu.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+
+        let stickyItem = app.buttons["Add Sticky Note"].firstMatch
+        XCTAssertTrue(stickyItem.waitForExistence(timeout: 4), "Add Sticky Note menu item must appear")
+        tapElement(stickyItem)
+        RunLoop.current.run(until: Date().addingTimeInterval(0.35))
+        XCTAssertEqual(canvasMetrics()["text"], 1, "Sticky Note must be inserted")
+
+        // Tap Done (closes keyboard / clears selection) and switch back to Draw mode via segmented control
+        let doneBtn = app.buttons["Done"].firstMatch
+        if doneBtn.waitForExistence(timeout: 2) {
+            tapElement(doneBtn)
+            RunLoop.current.run(until: Date().addingTimeInterval(0.2))
+        }
+        let drawModeBtn = app.segmentedControls["editor.modePicker"].buttons["pencil.tip"].firstMatch
+        XCTAssertTrue(drawModeBtn.waitForExistence(timeout: 4))
+        tapElement(drawModeBtn)
+
+        // Switch Toolbar Position to Left Rail
+        let posMenu = app.buttons["dock.positionMenu"].firstMatch
+        XCTAssertTrue(posMenu.waitForExistence(timeout: 3))
+        posMenu.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+        let leftRailItem = app.buttons["Left Rail"].firstMatch
+        XCTAssertTrue(leftRailItem.waitForExistence(timeout: 3))
+        tapElement(leftRailItem)
+        RunLoop.current.run(until: Date().addingTimeInterval(0.35))
+
+        // Select Pen & Wavy Line in vertical rail and draw across the Sticky Note in the upper-center page
+        let penBtn = app.buttons["dock.tool.pen"].firstMatch
+        if penBtn.waitForExistence(timeout: 3) {
+            tapElement(penBtn)
+        }
+        let canvas = app.scrollViews["canvas.scrollView"]
+        dragStroke(in: canvas, from: CGVector(dx: 0.35, dy: 0.32), to: CGVector(dx: 0.65, dy: 0.32))
+        XCTAssertEqual(canvasMetrics()["pk"], 1, "Pen must write visibly over Sticky Note")
+
+        let scroll = app.scrollViews["dock.toolsScroll"].firstMatch
+        let wavyBtn = app.buttons["dock.tool.wavyLine"].firstMatch
+        for _ in 0..<5 where !(wavyBtn.exists && wavyBtn.isHittable) {
+            if scroll.exists { scroll.swipeUp() }
+            RunLoop.current.run(until: Date().addingTimeInterval(0.15))
+        }
+        XCTAssertTrue(wavyBtn.waitForExistence(timeout: 3))
+        tapElement(wavyBtn)
+        dragStroke(in: canvas, from: CGVector(dx: 0.35, dy: 0.37), to: CGVector(dx: 0.65, dy: 0.37))
+        XCTAssertEqual(canvasMetrics()["custom"], 1, "Custom pen must draw visibly over Sticky Note")
+        captureScreenshot(named: "09_draw_over_annotations_and_left_rail")
+
+        // Reset Toolbar Position back to Bottom cleanly
+        let posMenuRail = app.buttons["dock.positionMenu"].firstMatch
+        if posMenuRail.waitForExistence(timeout: 3) {
+            posMenuRail.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+            let bottomItem = app.buttons["Bottom"].firstMatch
+            if bottomItem.waitForExistence(timeout: 3) {
+                tapElement(bottomItem)
+            }
+        }
+    }
 }

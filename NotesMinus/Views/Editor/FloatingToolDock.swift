@@ -289,30 +289,42 @@ struct FloatingToolDock: View {
             }
 
             VStack(spacing: 8) {
-                ScrollView(.vertical, showsIndicators: false) {
-                    VStack(spacing: 6) {
-                        ForEach(visibleSlots) { slot in
-                            ToolSlotButton(
-                                slot: slot,
-                                isSelected: slot.id == dockState.selectedSlotID,
-                                iconColor: slot.kind.supportsColor
-                                    ? visibleIconColor(for: slot.colorHex)
-                                    : (slot.id == dockState.selectedSlotID ? (colorScheme == .dark ? .white : Color.accentColor) : .primary),
-                                compact: true
-                            ) {
-                                if dockState.selectedSlotID == slot.id, slot.kind.supportsWidth {
-                                    showingStylePopover.toggle()
-                                } else {
-                                    dockState.selectedSlotID = slot.id
+                ScrollViewReader { scrollProxy in
+                    ScrollView(.vertical, showsIndicators: false) {
+                        VStack(spacing: 6) {
+                            ForEach(visibleSlots) { slot in
+                                ToolSlotButton(
+                                    slot: slot,
+                                    isSelected: slot.id == dockState.selectedSlotID,
+                                    iconColor: slot.kind.supportsColorAndWidth
+                                        ? visibleIconColor(for: slot.colorHex)
+                                        : (slot.id == dockState.selectedSlotID ? (colorScheme == .dark ? .white : Color.accentColor) : .primary),
+                                    compact: true
+                                ) {
+                                    if dockState.selectedSlotID == slot.id, slot.kind.supportsWidth {
+                                        showingStylePopover.toggle()
+                                    } else {
+                                        dockState.selectedSlotID = slot.id
+                                    }
+                                    onToolActivated?()
                                 }
-                                onToolActivated?()
+                                .id(slot.id)
                             }
                         }
+                        .padding(.vertical, 4)
                     }
-                    .padding(.vertical, 4)
+                    .fixedSize(horizontal: true, vertical: false)
+                    .frame(maxHeight: 420)
+                    .accessibilityIdentifier("dock.toolsScroll")
+                    .onAppear {
+                        scrollProxy.scrollTo(dockState.selectedSlotID, anchor: .center)
+                    }
+                    .onChange(of: dockState.selectedSlotID) { _, newID in
+                        withAnimation(.easeInOut(duration: 0.2)) {
+                            scrollProxy.scrollTo(newID, anchor: .center)
+                        }
+                    }
                 }
-                .fixedSize(horizontal: true, vertical: false)
-                .frame(maxHeight: 420)
 
                 Divider()
                     .frame(width: 34)

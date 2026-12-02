@@ -808,9 +808,8 @@ final class LibraryStore: ObservableObject {
                 let font: UIFont = textBox.isBold
                     ? .boldSystemFont(ofSize: textBox.fontSize)
                     : .systemFont(ofSize: textBox.fontSize)
-                let inkColor: UIColor = (textBox.backgroundHex != nil && !(textBox.backgroundHex?.isEmpty ?? true))
-                    ? UIColor(hex: textBox.colorHex)
-                    : UIColor.adaptiveInk(hex: textBox.colorHex, onDarkPaper: isDarkPaper)
+                let hasStickyFill = (textBox.backgroundHex != nil && !(textBox.backgroundHex?.isEmpty ?? true))
+                let inkColor = UIColor.adaptiveInk(hex: textBox.colorHex, onDarkPaper: isDarkPaper && !hasStickyFill)
                 let attrs: [NSAttributedString.Key: Any] = [
                     .font: font,
                     .foregroundColor: inkColor
